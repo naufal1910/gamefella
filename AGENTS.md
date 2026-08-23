@@ -15,3 +15,4 @@ When updating this file, preserve this bar for all agents and keep entries conci
 
 - The durable ABC 5 Dasar policy ledger and implementation contract are `docs/m0-decision-ledger.md` and `docs/m0-domain-contract.md`; the full local gate is `npm run check`.
 - The M0 implementation is intentionally contract-only under `src/domain` with Supabase/RLS acceptance fixtures under `supabase/migrations`; do not infer a UI or realtime implementation from it.
+- The M1 application/provider boundary and CLI workflow are documented in `docs/m1-foundation.md`; the complete local gate is `npm run check`.

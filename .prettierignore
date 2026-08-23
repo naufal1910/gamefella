@@ -1,3 +1,8 @@
 node_modules/
+.next/
 coverage/
+supabase/.temp/
+.env.local
+.env.*
+!.env.example
 docs/abc-5-dasar-mvp-prd.md

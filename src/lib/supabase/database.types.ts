@@ -1,0 +1,227 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export type Database = {
+  public: {
+    Tables: {
+      rooms: {
+        Row: {
+          id: string;
+          code: string;
+          game_type: "abc_five_basics";
+          state:
+            | "lobby"
+            | "letter_selection"
+            | "answering"
+            | "reveal"
+            | "round_result"
+            | "final_result"
+            | "closed"
+            | "expired";
+          host_player_id: string | null;
+          total_rounds: number;
+          current_round_number: number | null;
+          current_reveal_index: number | null;
+          version: number;
+          pool_version: string;
+          created_at: string;
+          updated_at: string;
+          last_meaningful_activity_at: string;
+          expires_at: string;
+          expired_at: string | null;
+        };
+        Insert: {
+          id: string;
+          code: string;
+          game_type?: "abc_five_basics";
+          state?: Database["public"]["Enums"]["room_state"];
+          host_player_id?: string | null;
+          total_rounds: number;
+          current_round_number?: number | null;
+          current_reveal_index?: number | null;
+          version?: number;
+          pool_version: string;
+          created_at?: string;
+          updated_at?: string;
+          last_meaningful_activity_at?: string;
+          expires_at: string;
+          expired_at?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["rooms"]["Insert"]>;
+        Relationships: [];
+      };
+      players: {
+        Row: {
+          id: string;
+          room_id: string;
+          auth_user_id: string;
+          display_name: string;
+          normalized_name: string;
+          joined_order: number;
+          connection_status: Database["public"]["Enums"]["connection_status"];
+          total_score: number;
+          created_at: string;
+          updated_at: string;
+          joined_at: string;
+          last_seen_at: string;
+          grace_until: string | null;
+        };
+        Insert: {
+          id: string;
+          room_id: string;
+          auth_user_id: string;
+          display_name: string;
+          normalized_name: string;
+          joined_order: number;
+          connection_status?: Database["public"]["Enums"]["connection_status"];
+          total_score?: number;
+          created_at?: string;
+          updated_at?: string;
+          joined_at?: string;
+          last_seen_at?: string;
+          grace_until?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["players"]["Insert"]>;
+        Relationships: [];
+      };
+      categories: {
+        Row: {
+          id: string;
+          room_id: string;
+          name: string;
+          normalized_name: string;
+          sort_order: number;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id: string;
+          room_id: string;
+          name: string;
+          normalized_name: string;
+          sort_order: number;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["categories"]["Insert"]>;
+        Relationships: [];
+      };
+      rounds: {
+        Row: {
+          id: string;
+          room_id: string;
+          round_number: number;
+          status: Database["public"]["Enums"]["round_state"];
+          candidate_letter: string;
+          accepted_letter: string | null;
+          rejected_letters: string[];
+          current_reveal_index: number | null;
+          scores_frozen: boolean;
+          category_scores: Json;
+          player_scores: Json;
+          created_at: string;
+          updated_at: string;
+          revealed_at: string | null;
+          completed_at: string | null;
+        };
+        Insert: {
+          id: string;
+          room_id: string;
+          round_number: number;
+          status: Database["public"]["Enums"]["round_state"];
+          candidate_letter: string;
+          accepted_letter?: string | null;
+          rejected_letters?: string[];
+          current_reveal_index?: number | null;
+          scores_frozen?: boolean;
+          category_scores?: Json;
+          player_scores?: Json;
+          created_at?: string;
+          updated_at?: string;
+          revealed_at?: string | null;
+          completed_at?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["rounds"]["Insert"]>;
+        Relationships: [];
+      };
+      submissions: {
+        Row: {
+          id: string;
+          room_id: string;
+          round_id: string;
+          player_id: string;
+          status: Database["public"]["Enums"]["submission_status"];
+          created_at: string;
+          updated_at: string;
+          submitted_at: string | null;
+        };
+        Insert: {
+          id: string;
+          room_id: string;
+          round_id: string;
+          player_id: string;
+          status?: Database["public"]["Enums"]["submission_status"];
+          created_at?: string;
+          updated_at?: string;
+          submitted_at?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["submissions"]["Insert"]>;
+        Relationships: [];
+      };
+      answers: {
+        Row: {
+          id: string;
+          submission_id: string;
+          category_id: string;
+          raw_value: string;
+          normalized_value: string;
+          score: number | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id: string;
+          submission_id: string;
+          category_id: string;
+          raw_value: string;
+          normalized_value: string;
+          score?: number | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["answers"]["Insert"]>;
+        Relationships: [];
+      };
+    };
+    Views: Record<string, never>;
+    Functions: {
+      room_sync: {
+        Args: { target_room_id: string };
+        Returns: Json;
+      };
+    };
+    Enums: {
+      room_state:
+        | "lobby"
+        | "letter_selection"
+        | "answering"
+        | "reveal"
+        | "round_result"
+        | "final_result"
+        | "closed"
+        | "expired";
+      round_state: "letter_selection" | "answering" | "reveal" | "round_result";
+      submission_status: "draft" | "submitted";
+      connection_status: "online" | "reconnecting" | "offline";
+    };
+    CompositeTypes: Record<string, never>;
+  };
+};
+
+export type PublicTables = Database["public"]["Tables"];
+export type PublicFunctions = Database["public"]["Functions"];

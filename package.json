@@ -4,20 +4,39 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:unit": "vitest run tests/letters.test.ts tests/leaderboard.test.ts tests/room-code.test.ts",
-    "test:integration": "vitest run tests/state-machine.integration.test.ts tests/reconnect-expiry.integration.test.ts",
+    "test:unit": "vitest run tests/letters.test.ts tests/leaderboard.test.ts tests/room-code.test.ts tests/auth-session.test.ts tests/room-sync.test.ts tests/realtime.test.ts",
+    "test:integration": "vitest run tests/state-machine.integration.test.ts tests/reconnect-expiry.integration.test.ts tests/app.integration.test.ts tests/m1-foundation.test.ts",
     "security": "node scripts/check-client-secrets.mjs && vitest run tests/security.test.ts tests/privacy.test.ts tests/schema-rls.test.ts",
-    "check": "npm run format:check && npm run typecheck && npm test && npm run security"
+    "security:bundle": "node scripts/check-client-secrets.mjs --built",
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm test && npm run security && npm run build && npm run security:bundle"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.6",
-    "@types/node": "^22.10.2",
+    "@types/node": "^22.15.30",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^9.39.2",
+    "eslint-config-next": "^16.3.2",
+    "postcss": "^8.5.3",
     "prettier": "^3.4.2",
+    "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",
     "vitest": "^4.1.11"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.4",
+    "@supabase/supabase-js": "^2.112.3",
+    "next": "^16.3.2",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
   }
 }
