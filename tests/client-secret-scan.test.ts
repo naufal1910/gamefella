@@ -63,4 +63,20 @@ describe("client-secret scanner", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Client-secret scan passed");
   });
+
+  it("does not exempt a secret beside a public assignment", () => {
+    const tokenValue = ["Abcdef", "1234567890".repeat(3)].join("");
+    const directory = createTrackedFixture(
+      `NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co; AUTH_TOKEN=${tokenValue}\n`,
+    );
+
+    const result = spawnSync(process.execPath, [scanner], {
+      cwd: directory,
+      encoding: "utf8",
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("client-config.js");
+    expect(result.stderr).not.toContain(tokenValue);
+  });
 });

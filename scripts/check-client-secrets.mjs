@@ -31,8 +31,6 @@ const forbiddenCredentialName =
   /NEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PRIVATE|SERVICE_ROLE)/i;
 const credentialAssignment =
   /\b(?:password|passwd|auth[_-]?token|access[_-]?token|refresh[_-]?token|api[_-]?key|secret(?:[_-]?key)?|database[_-]?(?:url|password)|jwt)\b\s*[:=]\s*["']?([^"'\s,;}]+)/gi;
-const publicBoundaryAssignment =
-  /\b(?:NEXT_PUBLIC_SUPABASE_URL|NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)\b\s*[:=]/;
 
 const looksLikeSecretValue = (value) => {
   if (
@@ -61,13 +59,7 @@ for (const file of files) {
     credentialFormats.some((pattern) => pattern.test(contents));
   credentialAssignment.lastIndex = 0;
   for (const match of contents.matchAll(credentialAssignment)) {
-    const lineStart = contents.lastIndexOf("\n", match.index) + 1;
-    const lineEnd = contents.indexOf("\n", match.index);
-    const line = contents.slice(
-      lineStart,
-      lineEnd === -1 ? contents.length : lineEnd,
-    );
-    if (!publicBoundaryAssignment.test(line) && looksLikeSecretValue(match[1])) {
+    if (looksLikeSecretValue(match[1])) {
       violated = true;
       break;
     }
