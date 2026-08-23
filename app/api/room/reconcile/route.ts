@@ -40,20 +40,37 @@ export async function POST(request: Request) {
     const channel = privileged.channel(`room:${roomId}`, {
       config: { private: true },
     });
-    const activePlayerIds = await new Promise<string[]>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("presence timeout")), 5_000);
-      channel.on("presence", { event: "sync" }, () => {
-        clearTimeout(timeout);
-        const ids = Object.values(channel.presenceState()).flatMap((entries) =>
-          entries.flatMap((entry) =>
-            typeof entry.playerId === "string" ? [entry.playerId] : [],
-          ),
+    let activePlayerIds: string[];
+    try {
+      activePlayerIds = await new Promise<string[]>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("presence timeout")),
+          5_000,
         );
-        resolve([...new Set(ids)]);
+        channel.on("presence", { event: "sync" }, () => {
+          clearTimeout(timeout);
+          const ids = Object.values(channel.presenceState()).flatMap(
+            (entries) =>
+              entries.flatMap((entry) =>
+                typeof entry.playerId === "string" ? [entry.playerId] : [],
+              ),
+          );
+          resolve([...new Set(ids)]);
+        });
+        channel.subscribe((status) => {
+          if (
+            status === "CHANNEL_ERROR" ||
+            status === "TIMED_OUT" ||
+            status === "CLOSED"
+          ) {
+            clearTimeout(timeout);
+            reject(new Error("presence unavailable"));
+          }
+        });
       });
-      channel.subscribe();
-    });
-    await privileged.removeChannel(channel);
+    } finally {
+      await privileged.removeChannel(channel);
+    }
     const reconciled = await privileged.rpc("room_reconcile_presence", {
       target_room_id: roomId,
       active_player_ids: activePlayerIds,
