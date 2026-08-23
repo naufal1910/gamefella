@@ -289,7 +289,9 @@ begin
     select * into category_row
     from public.categories c
     where c.room_id = room_row.id
-      and c.sort_order = round_row.current_reveal_index;
+    order by c.sort_order
+    limit 1
+    offset round_row.current_reveal_index;
     if not found then
       return jsonb_build_object('kind', 'not_found');
     end if;
@@ -343,7 +345,7 @@ begin
           'id', category_row.id,
           'name', category_row.name,
           'sortOrder', category_row.sort_order,
-          'index', category_row.sort_order
+          'index', round_row.current_reveal_index
         ),
         'groups', groups_json,
         'categoryScores', scores_json

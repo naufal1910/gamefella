@@ -209,4 +209,59 @@ describe("M1 Supabase foundation", () => {
     );
     expect(nonMember.rows[0]?.result).toEqual({ kind: "not_found" });
   });
+
+  it("resolves reveal categories by their ordered position", async () => {
+    const actorId = "66666666-6666-4666-8666-666666666666";
+    const roomId = "77777777-7777-4777-8777-777777777777";
+    const playerId = "88888888-8888-4888-8888-888888888888";
+    const roundId = "99999999-9999-4999-8999-999999999999";
+    const categoryId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+    await database.exec(`
+      insert into auth.users (id) values ('${actorId}');
+      insert into public.rooms (
+        id, code, game_type, state, total_rounds, current_round_number,
+        pool_version, expires_at
+      ) values (
+        '${roomId}', 'BCDEFG', 'abc_five_basics', 'lobby', 1, 1,
+        'abc-5-dasar-v1', now() + interval '1 hour'
+      );
+      insert into public.players (
+        id, room_id, auth_user_id, display_name, normalized_name, joined_order
+      ) values (
+        '${playerId}', '${roomId}', '${actorId}', 'Host', 'host', 0
+      );
+      update public.rooms
+      set host_player_id = '${playerId}', state = 'reveal'
+      where id = '${roomId}';
+      insert into public.categories (id, room_id, name, normalized_name, sort_order)
+      values ('${categoryId}', '${roomId}', 'Buah', 'buah', 10);
+      insert into public.rounds (
+        id, room_id, round_number, status, candidate_letter, accepted_letter,
+        current_reveal_index
+      ) values (
+        '${roundId}', '${roomId}', 1, 'reveal', 'A', 'A', 0
+      );
+      select set_config('request.jwt.claim.sub', '${actorId}', false);
+    `);
+
+    const member = await database.query<SyncRow>(
+      `select public.room_sync('${roomId}') as result`,
+    );
+    const result = member.rows[0]?.result as {
+      kind: string;
+      snapshot?: {
+        currentRevealIndex: number;
+        currentCategory: { id: string; sortOrder: number; index: number };
+      };
+    };
+
+    expect(result.kind).toBe("snapshot");
+    expect(result.snapshot?.currentRevealIndex).toBe(0);
+    expect(result.snapshot?.currentCategory).toMatchObject({
+      id: categoryId,
+      sortOrder: 10,
+      index: 0,
+    });
+  });
 });
