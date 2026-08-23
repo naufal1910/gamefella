@@ -7,6 +7,7 @@ export type RoomConnectionStatus = "online" | "reconnecting" | "offline";
 export interface RoomRealtimeCallbacks {
   readonly onInvalidate: () => void;
   readonly onStatusChange: (status: string) => void;
+  readonly onPresenceLeave: () => void;
 }
 
 export interface RoomRealtimeHandle {
@@ -26,6 +27,7 @@ export interface RoomRealtimeHandle {
 export const createRoomRealtimeHandle = (
   client: SupabaseClient<Database>,
   roomId: string,
+  playerId: string,
   callbacks: RoomRealtimeCallbacks,
 ): RoomRealtimeHandle => {
   const channel = client
@@ -33,6 +35,7 @@ export const createRoomRealtimeHandle = (
       config: {
         broadcast: { self: false },
         presence: { key: roomId },
+        private: true,
       },
     })
     .on("broadcast", { event: "room.invalidate" }, () => {
@@ -46,6 +49,7 @@ export const createRoomRealtimeHandle = (
     })
     .on("presence", { event: "leave" }, () => {
       callbacks.onStatusChange("presence_leave");
+      callbacks.onPresenceLeave();
     });
 
   return {
@@ -63,7 +67,7 @@ export const createRoomRealtimeHandle = (
       return result === "ok" ? "ok" : "error";
     },
     trackConnectionStatus: async (status) => {
-      const result = await channel.track({ status });
+      const result = await channel.track({ status, playerId });
       return result === "ok" ? "ok" : "error";
     },
   };

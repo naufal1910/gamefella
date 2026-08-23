@@ -27,6 +27,7 @@ export const DOMAIN_ERROR_CODES = [
   "RATE_LIMITED",
   "SERVICE_UNAVAILABLE",
   "INVALID_COMMAND",
+  "NOT_IMPLEMENTED",
 ] as const;
 
 export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[number];
@@ -122,7 +123,8 @@ const ERROR_DETAILS: Record<
     retryable: true,
   },
   INVALID_ROOM_CODE: {
-    message: "Room codes are six letters or numbers.",
+    message:
+      "Room codes are six uppercase letters or numbers (excluding I, O, 0, and 1).",
     retryable: false,
   },
   IDEMPOTENCY_KEY_REUSED: {
@@ -142,6 +144,10 @@ const ERROR_DETAILS: Record<
     retryable: true,
   },
   INVALID_COMMAND: { message: "That command is invalid.", retryable: false },
+  NOT_IMPLEMENTED: {
+    message: "Game start will be available in the next milestone.",
+    retryable: false,
+  },
 };
 
 export class DomainError extends Error {

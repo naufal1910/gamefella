@@ -1,7 +1,40 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_ROUNDS,
+  MAX_CATEGORIES,
+  MIN_CATEGORIES,
+} from "@/src/domain/config";
+import {
+  DOMAIN_ERROR_CODES,
+  clientSafeError,
+  type ClientSafeDomainError,
+  type DomainErrorCode,
+} from "@/src/domain/errors";
+import type { LobbySnapshot, SanitizedSnapshot } from "@/src/domain/snapshots";
+
+import {
+  parseRoomMutationResponse,
+  type RoomMutationResponse,
+} from "@/src/features/room/response";
+import {
+  commandIdentityFor,
+  isDefinitiveMutationResponse,
+  type PendingCommandIdentity,
+} from "@/src/features/room/idempotency";
+import {
+  parseRoomSyncResponse,
+  type RoomSyncResponse,
+} from "@/src/features/room/sync";
 import {
   createBrowserSupabaseClient,
   type BrowserSupabaseClient,
@@ -12,12 +45,96 @@ import {
   subscribeToAnonymousSession,
   type AnonymousSessionResult,
 } from "@/src/lib/supabase/anonymous-session";
+import {
+  createRoomRealtimeHandle,
+  type RoomRealtimeHandle,
+} from "@/src/features/room/realtime";
 
 const initialStatus: AnonymousSessionResult = { kind: "idle" };
+type Flow = "launcher" | "create" | "join";
+type Connection = "online" | "reconnecting" | "offline";
+
+type LobbyState = {
+  readonly roomId: string;
+  readonly actorPlayerId: string | null;
+  readonly snapshot: SanitizedSnapshot;
+};
+
+const randomKey = (): string => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `room-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const parseStartResponse = (
+  value: unknown,
+):
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: ClientSafeDomainError } => {
+  const response = asRecord(value);
+  if (response?.ok === false) {
+    const error = asRecord(response.error);
+    const code = error?.code;
+    if (
+      typeof code === "string" &&
+      (DOMAIN_ERROR_CODES as readonly string[]).includes(code)
+    ) {
+      return {
+        ok: false,
+        error: clientSafeError(code as DomainErrorCode),
+      };
+    }
+  }
+  return response?.ok === true
+    ? { ok: true }
+    : { ok: false, error: clientSafeError("SERVICE_UNAVAILABLE") };
+};
+
+const responseMessage = (
+  response: RoomMutationResponse | RoomSyncResponse,
+): string | null => (response.ok ? null : response.error.message);
+
+const connectionLabel = (status: Connection): string => {
+  switch (status) {
+    case "online":
+      return "Connected";
+    case "reconnecting":
+      return "Reconnecting; the database remains authoritative.";
+    case "offline":
+      return "Offline; reconnect to refresh the room.";
+  }
+};
+
+const isLobby = (snapshot: SanitizedSnapshot): snapshot is LobbySnapshot =>
+  snapshot.state === "lobby";
 
 export function Launcher() {
   const [status, setStatus] = useState<AnonymousSessionResult>(initialStatus);
   const [client, setClient] = useState<BrowserSupabaseClient | null>(null);
+  const [flow, setFlow] = useState<Flow>("launcher");
+  const [lobby, setLobby] = useState<LobbyState | null>(null);
+  const [connection, setConnection] = useState<Connection>("offline");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [createName, setCreateName] = useState("");
+  const [rounds, setRounds] = useState(String(DEFAULT_ROUNDS));
+  const [categories, setCategories] = useState<string[]>([
+    ...DEFAULT_CATEGORIES,
+  ]);
+  const [joinCode, setJoinCode] = useState("");
+  const [joinName, setJoinName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const realtimeRef = useRef<RoomRealtimeHandle | null>(null);
+  const restoredRef = useRef(false);
+  const restoreStartedRef = useRef(false);
+  const createCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const joinCommandRef = useRef<PendingCommandIdentity | null>(null);
 
   useEffect(() => {
     if (client === null) {
@@ -28,37 +145,491 @@ export function Launcher() {
     });
   }, [client]);
 
+  const getSessionClient =
+    useCallback(async (): Promise<BrowserSupabaseClient | null> => {
+      setStatus({ kind: "loading" });
+      try {
+        const nextClient = client ?? createBrowserSupabaseClient();
+        if (client === null) {
+          setClient(nextClient);
+        }
+        const nextStatus = await ensureAnonymousSession(nextClient);
+        setStatus(nextStatus);
+        return nextStatus.kind === "ready" ? nextClient : null;
+      } catch {
+        const lost = anonymousSessionLost();
+        setStatus(lost);
+        return null;
+      }
+    }, [client]);
+
   const startAnonymousSession = async () => {
-    setStatus({ kind: "loading" });
+    await getSessionClient();
+  };
+
+  useEffect(() => {
+    if (
+      restoreStartedRef.current ||
+      sessionStorage.getItem("gamefella.roomId") === null
+    ) {
+      return;
+    }
+    restoreStartedRef.current = true;
+    void getSessionClient();
+  }, [getSessionClient]);
+
+  const requestRoomSync = useCallback(
+    async (roomId: string): Promise<RoomSyncResponse | null> => {
+      if (client === null) {
+        return null;
+      }
+      try {
+        const response = await fetch("/api/room/sync", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            roomId,
+            currentRoundNumber: null,
+            idempotencyKey: randomKey(),
+          }),
+        });
+        const data: unknown = await response.json();
+        return parseRoomSyncResponse(data);
+      } catch {
+        return {
+          ok: false,
+          error: clientSafeError("SERVICE_UNAVAILABLE"),
+        };
+      }
+    },
+    [client],
+  );
+
+  const syncRoom = useCallback(
+    async (roomId: string): Promise<RoomSyncResponse | null> => {
+      const parsed = await requestRoomSync(roomId);
+      if (parsed === null) {
+        return null;
+      }
+      if (parsed.ok && parsed.kind === "snapshot") {
+        setLobby((current) => ({
+          roomId,
+          actorPlayerId: current?.actorPlayerId ?? null,
+          snapshot: parsed.snapshot,
+        }));
+        setConnection("online");
+      } else if (parsed.ok && parsed.kind === "not_found") {
+        sessionStorage.removeItem("gamefella.roomId");
+        sessionStorage.removeItem("gamefella.playerId");
+        setLobby(null);
+        setFormError("That room is no longer available to this session.");
+      } else {
+        setConnection("reconnecting");
+        setFormError(responseMessage(parsed));
+      }
+      return parsed;
+    },
+    [requestRoomSync],
+  );
+
+  useEffect(() => {
+    if (restoredRef.current || client === null || status.kind !== "ready") {
+      return;
+    }
+    restoredRef.current = true;
+    const roomId = sessionStorage.getItem("gamefella.roomId");
+    const playerId = sessionStorage.getItem("gamefella.playerId");
+    if (roomId === null) {
+      return;
+    }
+    void requestRoomSync(roomId).then((response) => {
+      if (response?.ok && response.kind === "snapshot") {
+        setLobby((current) =>
+          current === null
+            ? { roomId, actorPlayerId: playerId, snapshot: response.snapshot }
+            : { ...current, actorPlayerId: current.actorPlayerId ?? playerId },
+        );
+        setConnection("online");
+      } else if (response?.ok && response.kind === "not_found") {
+        sessionStorage.removeItem("gamefella.roomId");
+        sessionStorage.removeItem("gamefella.playerId");
+        setFormError("That room is no longer available to this session.");
+      } else if (response !== null) {
+        setConnection("reconnecting");
+        setFormError(responseMessage(response));
+      }
+    });
+  }, [client, requestRoomSync, status.kind]);
+
+  const activeRoomId = lobby?.roomId ?? null;
+  const activePlayerId = lobby?.actorPlayerId ?? null;
+
+  const persistConnectionStatus = useCallback(
+    async (roomId: string, nextStatus: Connection, keepalive = false) => {
+      try {
+        const response = await fetch("/api/room/status", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ roomId, status: nextStatus }),
+          keepalive,
+        });
+        if (response.ok && !keepalive) {
+          await syncRoom(roomId);
+        }
+      } catch {
+        if (!keepalive) {
+          setConnection("reconnecting");
+        }
+      }
+    },
+    [syncRoom],
+  );
+
+  useEffect(() => {
+    if (client === null || activeRoomId === null || activePlayerId === null) {
+      return undefined;
+    }
+    const roomId = activeRoomId;
+    const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
+      onInvalidate: () => {
+        void syncRoom(roomId);
+      },
+      onPresenceLeave: () => {
+        void syncRoom(roomId);
+      },
+      onStatusChange: (nextStatus) => {
+        if (nextStatus === "SUBSCRIBED") {
+          void realtime.trackConnectionStatus("online").then((tracked) => {
+            if (tracked === "ok") {
+              setConnection("online");
+              void persistConnectionStatus(roomId, "online");
+              void realtime.publishInvalidation();
+            } else {
+              setConnection("reconnecting");
+            }
+          });
+        } else if (
+          nextStatus === "CHANNEL_ERROR" ||
+          nextStatus === "TIMED_OUT"
+        ) {
+          setConnection("reconnecting");
+          void realtime.trackConnectionStatus("reconnecting");
+          void persistConnectionStatus(roomId, "reconnecting");
+        } else if (nextStatus === "CLOSED") {
+          setConnection("offline");
+          void persistConnectionStatus(roomId, "offline");
+        } else if (
+          nextStatus === "presence_sync" ||
+          nextStatus === "presence_join"
+        ) {
+          void syncRoom(roomId);
+        }
+      },
+    });
+    realtimeRef.current = realtime;
+    realtime.subscribe();
+    return () => {
+      if (realtimeRef.current === realtime) {
+        realtimeRef.current = null;
+      }
+      void realtime.trackConnectionStatus("offline");
+      void persistConnectionStatus(roomId, "offline", true);
+      void client.removeChannel(realtime.channel);
+    };
+  }, [activePlayerId, activeRoomId, client, persistConnectionStatus, syncRoom]);
+
+  const enterFlow = async (nextFlow: Exclude<Flow, "launcher">) => {
+    setFlow(nextFlow);
+    setFormError(null);
+    await getSessionClient();
+  };
+
+  const applyMutation = (response: RoomMutationResponse) => {
+    if (!response.ok) {
+      setFormError(response.error.message);
+      return false;
+    }
+    setLobby({
+      roomId: String(response.roomId),
+      actorPlayerId:
+        response.actorPlayerId === null ? null : String(response.actorPlayerId),
+      snapshot: response.snapshot,
+    });
+    sessionStorage.setItem("gamefella.roomId", String(response.roomId));
+    if (response.actorPlayerId !== null) {
+      sessionStorage.setItem(
+        "gamefella.playerId",
+        String(response.actorPlayerId),
+      );
+    }
+    setFlow("launcher");
+    setFormError(null);
+    setConnection("online");
+    return true;
+  };
+
+  const submitCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setFormError(null);
     try {
-      const nextClient = client ?? createBrowserSupabaseClient();
-      setClient(nextClient);
-      setStatus(await ensureAnonymousSession(nextClient));
+      const activeClient = await getSessionClient();
+      if (activeClient === null) {
+        return;
+      }
+      const payload = {
+        displayName: createName,
+        totalRounds: Number(rounds),
+        categories,
+      };
+      const identity = commandIdentityFor(
+        createCommandRef.current,
+        JSON.stringify(payload),
+        randomKey,
+      );
+      createCommandRef.current = identity;
+      const response = await fetch("/api/room/create", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...payload,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const data: unknown = await response.json();
+      const parsed = parseRoomMutationResponse(data);
+      if (isDefinitiveMutationResponse(parsed)) {
+        createCommandRef.current = null;
+      }
+      applyMutation(parsed);
     } catch {
-      setStatus(anonymousSessionLost());
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const message = (() => {
+  const submitJoin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setFormError(null);
+    try {
+      const activeClient = await getSessionClient();
+      if (activeClient === null) {
+        return;
+      }
+      const payload = { roomCode: joinCode, displayName: joinName };
+      const identity = commandIdentityFor(
+        joinCommandRef.current,
+        JSON.stringify(payload),
+        randomKey,
+      );
+      joinCommandRef.current = identity;
+      const response = await fetch("/api/room/join", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...payload,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const data: unknown = await response.json();
+      const parsed = parseRoomMutationResponse(data);
+      if (isDefinitiveMutationResponse(parsed)) {
+        joinCommandRef.current = null;
+      }
+      applyMutation(parsed);
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startGame = async () => {
+    if (lobby === null || !isLobby(lobby.snapshot)) {
+      return;
+    }
+    const player = lobby.snapshot.players.find(
+      (candidate) => candidate.id === lobby.actorPlayerId,
+    );
+    if (!player?.isHost) {
+      setFormError(clientSafeError("NOT_HOST").message);
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    try {
+      const response = await fetch("/api/room/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId: lobby.roomId,
+          expectedVersion: lobby.snapshot.room.version,
+          idempotencyKey: randomKey(),
+        }),
+      });
+      const parsed = parseStartResponse(await response.json());
+      if (!parsed.ok) {
+        setFormError(parsed.error.message);
+      }
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateCategory = (index: number, value: string) => {
+    setCategories((current) =>
+      current.map((category, categoryIndex) =>
+        categoryIndex === index ? value : category,
+      ),
+    );
+  };
+
+  const currentLobby:
+    (LobbyState & { readonly snapshot: LobbySnapshot }) | null =
+    lobby !== null && isLobby(lobby.snapshot)
+      ? { ...lobby, snapshot: lobby.snapshot }
+      : null;
+  const currentPlayer = currentLobby?.snapshot.players.find(
+    (player) => player.id === currentLobby.actorPlayerId,
+  );
+  const amHost = currentPlayer?.isHost === true;
+
+  if (currentLobby !== null) {
+    const snapshot = currentLobby.snapshot;
+    return (
+      <section
+        aria-labelledby="lobby-title"
+        className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
+              Gamefella · ABC 5 Dasar
+            </p>
+            <h1
+              id="lobby-title"
+              className="mt-2 text-3xl font-bold tracking-tight"
+            >
+              Lobby
+            </h1>
+          </div>
+          <div className="rounded-xl bg-indigo-50 px-4 py-3 text-right">
+            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+              Room code
+            </p>
+            <code className="text-2xl font-bold tracking-[0.2em] text-indigo-950">
+              {snapshot.room.code}
+            </code>
+          </div>
+        </div>
+
+        <p className="mt-4 text-sm text-slate-600" aria-live="polite">
+          {connectionLabel(connection)}
+        </p>
+        {formError !== null && (
+          <p
+            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            role="alert"
+          >
+            {formError}
+          </p>
+        )}
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          <div className="rounded-xl bg-slate-50 p-4">
+            <h2 className="font-semibold text-slate-900">Game settings</h2>
+            <p className="mt-2 text-sm text-slate-700">
+              {snapshot.room.totalRounds} rounds · {snapshot.categories.length}{" "}
+              categories
+            </p>
+            <ol className="mt-3 list-inside list-decimal space-y-1 text-sm text-slate-700">
+              {snapshot.categories.map((category) => (
+                <li key={String(category.id)}>{category.name}</li>
+              ))}
+            </ol>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-4">
+            <h2 className="font-semibold text-slate-900">
+              Players ({snapshot.playerCount}/{snapshot.maxPlayers})
+            </h2>
+            <ul className="mt-3 space-y-2" aria-label="Players in this room">
+              {snapshot.players.map((player) => (
+                <li
+                  key={String(player.id)}
+                  className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm"
+                >
+                  <span className="min-w-0 truncate text-slate-900">
+                    {player.displayName}
+                    {player.isHost && (
+                      <span className="ml-2 font-semibold text-indigo-700">
+                        · Game Master
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-xs text-slate-500">
+                    {player.connectionStatus === "online"
+                      ? "Online"
+                      : player.connectionStatus === "reconnecting"
+                        ? "Reconnecting"
+                        : "Offline"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+          {amHost ? (
+            <button
+              type="button"
+              onClick={startGame}
+              disabled={busy || snapshot.playerCount < 2}
+              className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {busy ? "Checking room…" : "Start game"}
+            </button>
+          ) : (
+            <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700">
+              Waiting for the Game Master to start (minimum 2 players).
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void syncRoom(currentLobby.roomId)}
+            className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+          >
+            Refresh lobby
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const sessionMessage = (() => {
     switch (status.kind) {
       case "ready":
-        return "Anonymous session ready. Room creation and joining arrive in the next milestone.";
+        return "Anonymous session ready. No account or profile is needed.";
       case "session_lost":
-        return "Your anonymous session is unavailable. Start again or join a room when available.";
+        return "Your anonymous session is unavailable. Start again to create or join a room.";
       case "loading":
         return "Creating or restoring a private anonymous session…";
       case "idle":
-        return "No account is required. A provider-managed anonymous session keeps a room membership separate from a profile.";
+        return "No account is required. Your browser receives a temporary anonymous identity for room membership.";
     }
   })();
 
   return (
     <section
       aria-labelledby="launcher-title"
-      className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8"
+      className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
     >
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-        Gamefella · M1
+        Gamefella · M2
       </p>
       <h1
         id="launcher-title"
@@ -66,33 +637,249 @@ export function Launcher() {
       >
         ABC 5 Dasar
       </h1>
-      <p className="mt-3 max-w-xl text-base leading-7 text-slate-600">
-        A small, privacy-first launcher for the Indonesian word game. This
-        foundation is ready for anonymous sessions and authoritative room
-        snapshots.
+      <p className="mt-3 max-w-2xl text-base leading-7 text-slate-600">
+        Create a room for friends or join one with a six-character room code.
+        Pick a display name for this room; there is no email, password, or
+        permanent profile.
       </p>
+
       <div className="mt-6 rounded-xl bg-slate-50 p-4" aria-live="polite">
         <p className="font-medium text-slate-900">Session status</p>
-        <p className="mt-1 text-sm leading-6 text-slate-600">{message}</p>
+        <p className="mt-1 text-sm leading-6 text-slate-600">
+          {sessionMessage}
+        </p>
       </div>
-      <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <button
-          type="button"
-          onClick={startAnonymousSession}
-          disabled={status.kind === "loading"}
-          className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+
+      {formError !== null && (
+        <p
+          className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+          role="alert"
         >
-          {status.kind === "loading"
-            ? "Starting session…"
-            : "Start anonymous session"}
-        </button>
-        <a
-          href="/api/health"
-          className="rounded-lg px-5 py-3 text-center font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-        >
-          Check service health
-        </a>
-      </div>
+          {formError}
+        </p>
+      )}
+
+      {flow === "launcher" && (
+        <div className="mt-6 grid gap-3 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => void enterFlow("create")}
+            className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+          >
+            Create a room
+          </button>
+          <button
+            type="button"
+            onClick={() => void enterFlow("join")}
+            className="rounded-lg border border-indigo-200 bg-white px-5 py-3 font-semibold text-indigo-700 transition hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+          >
+            Join a room
+          </button>
+          <button
+            type="button"
+            onClick={() => void startAnonymousSession()}
+            disabled={status.kind === "loading"}
+            className="rounded-lg px-5 py-3 font-semibold text-slate-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+          >
+            {status.kind === "loading"
+              ? "Starting session…"
+              : "Prepare session"}
+          </button>
+        </div>
+      )}
+
+      {flow === "create" && (
+        <form className="mt-6 space-y-5" onSubmit={submitCreate}>
+          <div>
+            <h2 className="text-xl font-semibold text-slate-900">
+              Create a room
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              You will be the first player and Game Master.
+            </p>
+          </div>
+          <div>
+            <label
+              htmlFor="create-name"
+              className="block text-sm font-semibold text-slate-900"
+            >
+              Display name
+            </label>
+            <input
+              id="create-name"
+              value={createName}
+              onChange={(event) => setCreateName(event.target.value)}
+              maxLength={20}
+              required
+              autoComplete="nickname"
+              className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              1–20 characters in this room.
+            </p>
+          </div>
+          <div>
+            <label
+              htmlFor="round-count"
+              className="block text-sm font-semibold text-slate-900"
+            >
+              Number of rounds
+            </label>
+            <input
+              id="round-count"
+              type="number"
+              min={1}
+              max={10}
+              value={rounds}
+              onChange={(event) => setRounds(event.target.value)}
+              className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Default: 3. Choose 1–10.
+            </p>
+          </div>
+          <fieldset>
+            <legend className="text-sm font-semibold text-slate-900">
+              Categories
+            </legend>
+            <p className="mt-1 text-xs text-slate-500">
+              Use 2–8 unique names, up to 30 characters each.
+            </p>
+            <div className="mt-3 space-y-3">
+              {categories.map((category, index) => (
+                <div key={`category-${index}`} className="flex gap-2">
+                  <label htmlFor={`category-${index}`} className="sr-only">
+                    Category {index + 1}
+                  </label>
+                  <input
+                    id={`category-${index}`}
+                    value={category}
+                    onChange={(event) =>
+                      updateCategory(index, event.target.value)
+                    }
+                    maxLength={30}
+                    required
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  {categories.length > MIN_CATEGORIES && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCategories((current) =>
+                          current.filter(
+                            (_, categoryIndex) => categoryIndex !== index,
+                          ),
+                        )
+                      }
+                      className="rounded-lg px-3 py-2 text-sm font-semibold text-rose-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            {categories.length < MAX_CATEGORIES && (
+              <button
+                type="button"
+                onClick={() => setCategories((current) => [...current, ""])}
+                className="mt-3 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                Add category
+              </button>
+            )}
+          </fieldset>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            >
+              {busy ? "Creating room…" : "Create room"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFlow("launcher");
+                setFormError(null);
+              }}
+              className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+            >
+              Back
+            </button>
+          </div>
+        </form>
+      )}
+
+      {flow === "join" && (
+        <form className="mt-6 space-y-5" onSubmit={submitJoin}>
+          <div>
+            <h2 className="text-xl font-semibold text-slate-900">
+              Join a room
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Room codes are discovery handles, not passwords.
+            </p>
+          </div>
+          <div>
+            <label
+              htmlFor="room-code"
+              className="block text-sm font-semibold text-slate-900"
+            >
+              Room code
+            </label>
+            <input
+              id="room-code"
+              value={joinCode}
+              onChange={(event) =>
+                setJoinCode(event.target.value.toUpperCase())
+              }
+              maxLength={6}
+              minLength={6}
+              required
+              autoCapitalize="characters"
+              autoComplete="off"
+              className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 font-mono text-lg uppercase tracking-[0.2em] focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="join-name"
+              className="block text-sm font-semibold text-slate-900"
+            >
+              Display name
+            </label>
+            <input
+              id="join-name"
+              value={joinName}
+              onChange={(event) => setJoinName(event.target.value)}
+              maxLength={20}
+              required
+              autoComplete="nickname"
+              className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            >
+              {busy ? "Joining room…" : "Join room"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFlow("launcher");
+                setFormError(null);
+              }}
+              className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+            >
+              Back
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 
-import { DomainError } from "./errors.js";
-import { asRoomCode, type RoomCode } from "./types.js";
+import { DomainError } from "./errors";
+import { asRoomCode, type RoomCode } from "./types";
 
 export const ROOM_CODE_LENGTH = 6;
 /** No I, O, 0, or 1: codes remain uppercase and easy to read aloud/type. */

@@ -1,4 +1,4 @@
-import { DomainError } from "./errors.js";
+import { DomainError } from "./errors";
 
 const characterCount = (value: string): number => [...value].length;
 

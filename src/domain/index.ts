@@ -4,6 +4,7 @@ export * from "./errors.js";
 export * from "./leaderboard.js";
 export * from "./letters.js";
 export * from "./room-code.js";
+export * from "./room-validation.js";
 export * from "./schema-contract.js";
 export * from "./scoring.js";
 export * from "./service.js";

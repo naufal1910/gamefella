@@ -1,3 +1,4 @@
+import { MAX_PLAYERS } from "../../domain/config";
 import type {
   AuthenticatedActor,
   CategoryId,
@@ -7,8 +8,10 @@ import type {
   RoomId,
 } from "../../domain/types";
 import {
+  DOMAIN_ERROR_CODES,
   clientSafeError,
   type ClientSafeDomainError,
+  type DomainErrorCode,
 } from "../../domain/errors";
 import type {
   AnswerGroupSnapshot,
@@ -393,7 +396,9 @@ const parseLeaderboard = (
   return entries;
 };
 
-const parseSnapshot = (value: unknown): SanitizedSnapshot | null => {
+export const parseSanitizedSnapshot = (
+  value: unknown,
+): SanitizedSnapshot | null => {
   const payload = asRecord(value);
   if (payload === null) {
     return null;
@@ -417,12 +422,26 @@ const parseSnapshot = (value: unknown): SanitizedSnapshot | null => {
     case "lobby": {
       const players = parsePlayers(payload.players);
       const categories = parseCategories(payload.categories);
-      return players === null || categories === null
+      const playerCount =
+        payload.playerCount === undefined
+          ? (players?.length ?? null)
+          : asInteger(payload.playerCount);
+      const maxPlayers =
+        payload.maxPlayers === undefined
+          ? MAX_PLAYERS
+          : asInteger(payload.maxPlayers);
+      return players === null ||
+        categories === null ||
+        playerCount === null ||
+        maxPlayers !== MAX_PLAYERS ||
+        playerCount !== players.length
         ? null
         : ({
             ...base,
             state: "lobby",
             players,
+            playerCount,
+            maxPlayers: MAX_PLAYERS,
             categories,
           } satisfies LobbySnapshot);
     }
@@ -586,6 +605,32 @@ const notFound = (): RoomSyncResponse => ({
   snapshot: null,
 });
 
+export const parseRoomSyncResponse = (value: unknown): RoomSyncResponse => {
+  const response = asRecord(value);
+  if (response?.ok === false) {
+    const error = asRecord(response.error);
+    const code = error?.code;
+    return {
+      ok: false,
+      error:
+        typeof code === "string" &&
+        (DOMAIN_ERROR_CODES as readonly string[]).includes(code)
+          ? clientSafeError(code as DomainErrorCode)
+          : clientSafeError("SERVICE_UNAVAILABLE"),
+    };
+  }
+  if (response?.ok !== true) {
+    return unavailable();
+  }
+  if (response.kind === "not_found") {
+    return notFound();
+  }
+  const snapshot = parseSanitizedSnapshot(response.snapshot);
+  return snapshot === null
+    ? unavailable()
+    : { ok: true, kind: "snapshot", snapshot };
+};
+
 const invalidCommand = (): RoomSyncResponse => ({
   ok: false,
   error: clientSafeError("INVALID_COMMAND"),
@@ -630,7 +675,7 @@ export const executeRoomSync = async (
     if (response?.kind === "not_found") {
       return notFound();
     }
-    const snapshot = parseSnapshot(response?.snapshot ?? data);
+    const snapshot = parseSanitizedSnapshot(response?.snapshot ?? data);
     return snapshot === null
       ? unavailable()
       : { ok: true, kind: "snapshot", snapshot };

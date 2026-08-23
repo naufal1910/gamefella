@@ -1,7 +1,9 @@
 export const MIN_ROUNDS = 1;
 export const MAX_ROUNDS = 10;
+export const DEFAULT_ROUNDS = 3;
 export const MIN_CATEGORIES = 2;
 export const MAX_CATEGORIES = 8;
+export const DEFAULT_CATEGORIES = Object.freeze(["Buah", "Hewan", "Negara"]);
 export const MAX_PLAYERS = 8;
 export const MIN_PLAYERS_REQUIRED = 2;
 

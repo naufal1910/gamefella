@@ -17,12 +17,8 @@ import {
   isMutationCommand,
 } from "./commands.js";
 import {
-  MAX_CATEGORIES,
   MAX_PLAYERS,
-  MAX_ROUNDS,
-  MIN_CATEGORIES,
   MIN_PLAYERS_REQUIRED,
-  MIN_ROUNDS,
   resolveOperationalConfig,
   type OperationalConfig,
 } from "./config.js";
@@ -41,6 +37,7 @@ import {
   validatePlayablePool,
 } from "./letters.js";
 import { generateRoomCode, normalizeRoomCode } from "./room-code.js";
+import { validateCreateRoomPayload } from "./room-validation.js";
 import { calculateFrozenRoundScores } from "./scoring.js";
 import { toSanitizedSnapshot, type SanitizedSnapshot } from "./snapshots.js";
 import {
@@ -48,7 +45,6 @@ import {
   normalizeCategoryName,
   normalizePlayerName,
   validateAnswerValue,
-  validateCategoryName,
   validateDisplayName,
 } from "./text.js";
 import {
@@ -431,21 +427,8 @@ export class MvpGameService {
     readonly snapshot: SanitizedSnapshot;
   } {
     this.assertAuthenticatedActor(command.actor);
-    const displayName = validateDisplayName(command.payload.displayName);
-    if (
-      !Number.isInteger(command.payload.totalRounds) ||
-      command.payload.totalRounds < MIN_ROUNDS ||
-      command.payload.totalRounds > MAX_ROUNDS
-    ) {
-      throw new DomainError("INVALID_ROUND_COUNT");
-    }
-    if (
-      !Array.isArray(command.payload.categories) ||
-      command.payload.categories.length < MIN_CATEGORIES ||
-      command.payload.categories.length > MAX_CATEGORIES
-    ) {
-      throw new DomainError("INVALID_CATEGORY");
-    }
+    const payload = validateCreateRoomPayload(command.payload);
+    const { displayName, totalRounds } = payload;
 
     const roomId = asRoomId(this.idFactory());
     const code = generateRoomCode(
@@ -457,19 +440,12 @@ export class MvpGameService {
     const now = this.now();
     const createdAt = iso(now);
     const categories: Category[] = [];
-    const normalizedNames = new Set<string>();
-    for (const [sortOrder, value] of command.payload.categories.entries()) {
-      const name = validateCategoryName(value);
-      const normalizedName = normalizeCategoryName(name);
-      if (normalizedNames.has(normalizedName)) {
-        throw new DomainError("INVALID_CATEGORY");
-      }
-      normalizedNames.add(normalizedName);
+    for (const [sortOrder, name] of payload.categories.entries()) {
       categories.push({
         id: asCategoryId(this.idFactory()),
         roomId,
         name,
-        normalizedName,
+        normalizedName: normalizeCategoryName(name),
         sortOrder,
       });
     }
@@ -481,7 +457,7 @@ export class MvpGameService {
       gameType: "abc_five_basics",
       state: "lobby",
       hostPlayerId: playerId,
-      totalRounds: command.payload.totalRounds,
+      totalRounds,
       currentRoundNumber: null,
       currentRevealIndex: null,
       version: 0,

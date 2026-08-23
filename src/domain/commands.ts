@@ -4,12 +4,13 @@ import type {
   IdempotencyKey,
   RoomCode,
   RoomId,
-} from "./types.js";
+} from "./types";
 
 export interface CreateRoomPayload {
   readonly displayName: string;
-  readonly totalRounds: number;
-  readonly categories: readonly string[];
+  /** Omitted values use the approved launch defaults. */
+  readonly totalRounds?: number;
+  readonly categories?: readonly string[];
 }
 
 export interface CommandBase {
