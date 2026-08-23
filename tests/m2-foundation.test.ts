@@ -230,4 +230,39 @@ describe("M2 room/lobby Supabase command boundary", () => {
       { function_name: "room_start", can_execute: true },
     ]);
   });
+
+  it("persists only the authenticated member connection status", async () => {
+    const roomQuery = await database.query<{ id: string }>(
+      `select id from public.rooms limit 1`,
+    );
+    const roomId = roomQuery.rows[0]?.id;
+    await database.exec(setActor(2));
+    const updated = await database.query<{ updated: boolean }>(`
+      select public.room_set_connection_status(
+        '${roomId}', 'reconnecting'
+      ) as updated
+    `);
+    expect(updated.rows[0]?.updated).toBe(true);
+    const players = await database.query<{
+      auth_user_id: string;
+      connection_status: string;
+      grace_until: string | null;
+    }>(`
+      select auth_user_id, connection_status, grace_until
+      from public.players where room_id = '${roomId}' order by joined_order
+    `);
+    expect(players.rows[1]).toMatchObject({
+      auth_user_id: actorId(2),
+      connection_status: "reconnecting",
+    });
+    expect(players.rows[1]?.grace_until).not.toBeNull();
+    expect(players.filter((player) => player.connection_status === "online"))
+      .toHaveLength(7);
+
+    await database.exec(setActor(10));
+    const denied = await database.query<{ updated: boolean }>(`
+      select public.room_set_connection_status('${roomId}', 'offline') as updated
+    `);
+    expect(denied.rows[0]?.updated).toBe(false);
+  });
 });

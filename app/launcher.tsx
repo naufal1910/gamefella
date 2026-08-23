@@ -127,6 +127,7 @@ export function Launcher() {
   const [busy, setBusy] = useState(false);
   const realtimeRef = useRef<RoomRealtimeHandle | null>(null);
   const restoredRef = useRef(false);
+  const restoreStartedRef = useRef(false);
 
   useEffect(() => {
     if (client === null) {
@@ -158,6 +159,17 @@ export function Launcher() {
   const startAnonymousSession = async () => {
     await getSessionClient();
   };
+
+  useEffect(() => {
+    if (
+      restoreStartedRef.current ||
+      sessionStorage.getItem("gamefella.roomId") === null
+    ) {
+      return;
+    }
+    restoreStartedRef.current = true;
+    void getSessionClient();
+  }, [getSessionClient]);
 
   const requestRoomSync = useCallback(
     async (roomId: string): Promise<RoomSyncResponse | null> => {
@@ -244,6 +256,27 @@ export function Launcher() {
 
   const activeRoomId = lobby?.roomId ?? null;
 
+  const persistConnectionStatus = useCallback(
+    async (roomId: string, nextStatus: Connection, keepalive = false) => {
+      try {
+        const response = await fetch("/api/room/status", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ roomId, status: nextStatus }),
+          keepalive,
+        });
+        if (response.ok && !keepalive) {
+          await syncRoom(roomId);
+        }
+      } catch {
+        if (!keepalive) {
+          setConnection("reconnecting");
+        }
+      }
+    },
+    [syncRoom],
+  );
+
   useEffect(() => {
     if (client === null || activeRoomId === null) {
       return undefined;
@@ -257,6 +290,7 @@ export function Launcher() {
         if (nextStatus === "SUBSCRIBED") {
           setConnection("online");
           void realtime.trackConnectionStatus("online");
+          void persistConnectionStatus(roomId, "online");
           void realtime.publishInvalidation();
         } else if (
           nextStatus === "CHANNEL_ERROR" ||
@@ -264,8 +298,12 @@ export function Launcher() {
         ) {
           setConnection("reconnecting");
           void realtime.trackConnectionStatus("reconnecting");
+          void persistConnectionStatus(roomId, "reconnecting");
         } else if (nextStatus === "CLOSED") {
           setConnection("offline");
+          void persistConnectionStatus(roomId, "offline");
+        } else if (nextStatus.startsWith("presence_")) {
+          void syncRoom(roomId);
         }
       },
     });
@@ -277,9 +315,10 @@ export function Launcher() {
         realtimeRef.current = null;
       }
       void realtime.trackConnectionStatus("offline");
+      void persistConnectionStatus(roomId, "offline", true);
       void client.removeChannel(realtime.channel);
     };
-  }, [activeRoomId, client, syncRoom]);
+  }, [activeRoomId, client, persistConnectionStatus, syncRoom]);
 
   const enterFlow = async (nextFlow: Exclude<Flow, "launcher">) => {
     setFlow(nextFlow);

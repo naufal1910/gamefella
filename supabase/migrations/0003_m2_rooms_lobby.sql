@@ -586,14 +586,42 @@ begin
 end;
 $$;
 
+create or replace function public.room_set_connection_status(
+  target_room_id uuid,
+  next_status public.connection_status
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null or target_room_id is null or next_status is null then
+    return false;
+  end if;
+
+  update public.players
+  set connection_status = next_status,
+      last_seen_at = now(),
+      grace_until = case
+        when next_status = 'online' then null
+        else now() + interval '30 seconds'
+      end
+  where room_id = target_room_id and auth_user_id = auth.uid();
+  return found;
+end;
+$$;
+
 revoke all on function public.room_sync(uuid) from public, anon;
 revoke all on function public.room_sync_foundation(uuid) from public, anon, authenticated;
 revoke all on function public.room_create(text, integer, jsonb, text) from public, anon;
 revoke all on function public.room_join(text, text, text) from public, anon;
 revoke all on function public.room_start(uuid, bigint, text) from public, anon;
+revoke all on function public.room_set_connection_status(uuid, public.connection_status) from public, anon;
 grant execute on function public.room_sync(uuid) to authenticated;
 grant execute on function public.room_create(text, integer, jsonb, text) to authenticated;
 grant execute on function public.room_join(text, text, text) to authenticated;
 grant execute on function public.room_start(uuid, bigint, text) to authenticated;
+grant execute on function public.room_set_connection_status(uuid, public.connection_status) to authenticated;
 
 commit;

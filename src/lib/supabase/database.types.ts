@@ -230,6 +230,13 @@ export type Database = {
         Args: { target_room_id: string };
         Returns: Json;
       };
+      room_set_connection_status: {
+        Args: {
+          target_room_id: string;
+          next_status: Database["public"]["Enums"]["connection_status"];
+        };
+        Returns: boolean;
+      };
       room_create: {
         Args: {
           p_display_name: string;
