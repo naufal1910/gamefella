@@ -19,6 +19,7 @@ const builtFiles = inspectBuiltBundle
   : [];
 const files = [...new Set([...trackedFiles, ...builtFiles])];
 const credentialFormats = [
+  /\bsb_secret_[A-Za-z0-9_-]{20,}\b/,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
