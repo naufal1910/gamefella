@@ -8,6 +8,10 @@ import {
 } from "../src/features/room/commands";
 import { parseRoomMutationResponse } from "../src/features/room/response";
 import { clientSafeError } from "../src/domain/errors";
+import {
+  commandIdentityFor,
+  isDefinitiveMutationResponse,
+} from "../src/features/room/idempotency";
 import type { ServerSupabaseClient } from "../src/lib/supabase/server";
 
 const roomId = asRoomId("11111111-1111-4111-8111-111111111111");
@@ -66,6 +70,31 @@ const rpcClient = (data: unknown, error: unknown | null = null) => {
 };
 
 describe("M2 room command provider boundary", () => {
+  it("retains command identity across ambiguity and rotates on payload changes", () => {
+    const createKey = vi
+      .fn<() => string>()
+      .mockReturnValueOnce("key-1")
+      .mockReturnValueOnce("key-2");
+    const first = commandIdentityFor(null, "payload-a", createKey);
+    expect(commandIdentityFor(first, "payload-a", createKey)).toBe(first);
+    expect(commandIdentityFor(first, "payload-b", createKey)).toEqual({
+      fingerprint: "payload-b",
+      key: "key-2",
+    });
+    expect(
+      isDefinitiveMutationResponse({
+        ok: false,
+        error: clientSafeError("SERVICE_UNAVAILABLE"),
+      }),
+    ).toBe(false);
+    expect(
+      isDefinitiveMutationResponse({
+        ok: false,
+        error: clientSafeError("INVALID_COMMAND"),
+      }),
+    ).toBe(true);
+  });
+
   it("validates create input before calling the provider and applies defaults", async () => {
     const fake = rpcClient(lobbyResponse());
     const result = await executeRoomCreate(fake.client, {

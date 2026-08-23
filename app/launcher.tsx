@@ -27,6 +27,11 @@ import {
   type RoomMutationResponse,
 } from "@/src/features/room/response";
 import {
+  commandIdentityFor,
+  isDefinitiveMutationResponse,
+  type PendingCommandIdentity,
+} from "@/src/features/room/idempotency";
+import {
   parseRoomSyncResponse,
   type RoomSyncResponse,
 } from "@/src/features/room/sync";
@@ -128,6 +133,8 @@ export function Launcher() {
   const realtimeRef = useRef<RoomRealtimeHandle | null>(null);
   const restoredRef = useRef(false);
   const restoreStartedRef = useRef(false);
+  const createCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const joinCommandRef = useRef<PendingCommandIdentity | null>(null);
 
   useEffect(() => {
     if (client === null) {
@@ -370,18 +377,31 @@ export function Launcher() {
       if (activeClient === null) {
         return;
       }
+      const payload = {
+        displayName: createName,
+        totalRounds: Number(rounds),
+        categories,
+      };
+      const identity = commandIdentityFor(
+        createCommandRef.current,
+        JSON.stringify(payload),
+        randomKey,
+      );
+      createCommandRef.current = identity;
       const response = await fetch("/api/room/create", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          displayName: createName,
-          totalRounds: Number(rounds),
-          categories,
-          idempotencyKey: randomKey(),
+          ...payload,
+          idempotencyKey: identity.key,
         }),
       });
       const data: unknown = await response.json();
-      applyMutation(parseRoomMutationResponse(data));
+      const parsed = parseRoomMutationResponse(data);
+      if (isDefinitiveMutationResponse(parsed)) {
+        createCommandRef.current = null;
+      }
+      applyMutation(parsed);
     } catch {
       setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
     } finally {
@@ -398,17 +418,27 @@ export function Launcher() {
       if (activeClient === null) {
         return;
       }
+      const payload = { roomCode: joinCode, displayName: joinName };
+      const identity = commandIdentityFor(
+        joinCommandRef.current,
+        JSON.stringify(payload),
+        randomKey,
+      );
+      joinCommandRef.current = identity;
       const response = await fetch("/api/room/join", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          roomCode: joinCode,
-          displayName: joinName,
-          idempotencyKey: randomKey(),
+          ...payload,
+          idempotencyKey: identity.key,
         }),
       });
       const data: unknown = await response.json();
-      applyMutation(parseRoomMutationResponse(data));
+      const parsed = parseRoomMutationResponse(data);
+      if (isDefinitiveMutationResponse(parsed)) {
+        joinCommandRef.current = null;
+      }
+      applyMutation(parsed);
     } catch {
       setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
     } finally {
