@@ -14,6 +14,7 @@ import {
   type StartGameCommand,
   type SubmitAnswerCommand,
   type UpdateDraftCommand,
+  isMutationCommand,
 } from "./commands.js";
 import {
   MAX_CATEGORIES,
@@ -224,7 +225,9 @@ export class MvpGameService {
       this.validateEnvelope(command);
       const key = receiptKey(command);
       const fingerprint = commandFingerprint(command);
-      const previous = this.receipts.get(key);
+      const previous = isMutationCommand(command)
+        ? this.receipts.get(key)
+        : undefined;
       if (previous !== undefined) {
         if (previous.fingerprint !== fingerprint) {
           throw new DomainError("IDEMPOTENCY_KEY_REUSED");
@@ -246,7 +249,9 @@ export class MvpGameService {
         fingerprint,
         snapshot: clone(result.snapshot),
       };
-      this.receipts.set(key, stored);
+      if (isMutationCommand(command)) {
+        this.receipts.set(key, stored);
+      }
       return {
         ok: true,
         replayed: false,

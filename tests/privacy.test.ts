@@ -119,6 +119,41 @@ describe("sanitized snapshot privacy contract", () => {
     expect(hostDraft.snapshot).toHaveProperty("ownSubmission");
   });
 
+  it("returns the latest authoritative snapshot when a sync key is reused", () => {
+    const host = actor("host");
+    const other = actor("other");
+    const service = new MvpGameService({ roomCodeRandomIndex: () => 0 });
+    const created = createRoom(service, host, "create");
+    const roomId = roomIdFromSuccess(created);
+    const syncCommand = {
+      type: "room.sync" as const,
+      actor: host,
+      idempotencyKey: key("reused-sync"),
+      roomId,
+      currentRoundNumber: null,
+      expectedVersion: null,
+      payload: {},
+    };
+
+    const initialSync = success(service.execute(syncCommand));
+    const joined = joinRoom(
+      service,
+      other,
+      "join",
+      created.snapshot.room.code,
+      "Other",
+    );
+    const refreshedSync = success(service.execute(syncCommand));
+
+    expect(refreshedSync.replayed).toBe(false);
+    expect(refreshedSync.snapshot.room.version).toBe(
+      joined.snapshot.room.version,
+    );
+    expect(refreshedSync.snapshot.room.version).toBeGreaterThan(
+      initialSync.snapshot.room.version,
+    );
+  });
+
   it("reveals only the indexed category and never leaks future category data", () => {
     const host = actor("host");
     const other = actor("other");
