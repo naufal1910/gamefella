@@ -28,7 +28,9 @@ payload returns `IDEMPOTENCY_KEY_REUSED`. Receipts survive room deletion via the
 nullable room relationship. `room_start` is an authorization/minimum-player
 seam for M2: it checks membership, host, lobby state, version, and two-player
 minimum, then returns `NOT_IMPLEMENTED` without leaving the lobby. Letter/state
-transitions remain M3 work.
+transitions were subsequently implemented by M3; see
+[`m3-rounds-letter-selection.md`](m3-rounds-letter-selection.md) for the current
+`room_start` contract.
 
 Lobby snapshots expose only room header/configuration, ordered category
 summaries, player display summaries, explicit player count/capacity, host text

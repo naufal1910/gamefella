@@ -94,6 +94,12 @@ export interface Round {
   status: RoundState;
   candidateLetter: string;
   rejectedLetters: string[];
+  /** Rejections are scoped to this round's current selection cycle. */
+  selectionCycle?: number;
+  /** Independent durable round mutation version; room.version guards commands. */
+  version?: number;
+  /** Internal receipt identity for the last authoritative round mutation. */
+  lastCommandIdempotencyKey?: string | null;
   acceptedLetter: string | null;
   currentRevealIndex: number | null;
   submissions: Submission[];

@@ -1,38 +1,22 @@
-import {
-  clientSafeError,
-  type ClientSafeDomainError,
-  toClientSafeError,
-} from "../../domain/errors";
+import { clientSafeError, toClientSafeError } from "../../domain/errors";
 import type {
+  AcceptLetterCommand,
   CreateRoomCommand,
   JoinRoomCommand,
+  ReshuffleLetterCommand,
+  RoomScopedCommandBase,
   StartGameCommand,
 } from "../../domain/commands";
 import { validateCreateRoomPayload } from "../../domain/room-validation";
 import { normalizeRoomCode } from "../../domain/room-code";
 import { validateDisplayName } from "../../domain/text";
-import type { RoomId } from "../../domain/types";
 import {
-  clientSafeProviderError,
   parseRoomMutationResponse,
   type RoomMutationResponse,
 } from "./response";
 import type { ServerSupabaseClient } from "../../lib/supabase/server";
 
 export type { RoomMutationResponse } from "./response";
-
-export type RoomStartResponse =
-  | {
-      readonly ok: true;
-      readonly kind: "not_implemented";
-      readonly roomId: RoomId;
-    }
-  | { readonly ok: false; readonly error: ClientSafeDomainError };
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 const isUuid = (value: string): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
@@ -50,13 +34,34 @@ const unavailable = (): RoomMutationResponse => ({
 });
 
 const actorIsValid = (command: {
-  readonly actor: { readonly authUserId: string; readonly sessionId: string };
-  readonly idempotencyKey: string;
+  readonly actor?: {
+    readonly authUserId?: unknown;
+    readonly sessionId?: unknown;
+  };
+  readonly idempotencyKey?: unknown;
 }): boolean =>
+  typeof command.actor?.authUserId === "string" &&
+  typeof command.actor?.sessionId === "string" &&
   command.actor.authUserId.trim() !== "" &&
   command.actor.sessionId.trim() !== "" &&
+  typeof command.idempotencyKey === "string" &&
   command.idempotencyKey.trim() !== "" &&
   command.idempotencyKey.length <= 128;
+
+const scopedCommandIsValid = (
+  command: RoomScopedCommandBase,
+  expectedRound: number,
+  candidate?: string,
+  candidateRequired = false,
+): boolean =>
+  actorIsValid(command) &&
+  isUuid(String(command.roomId)) &&
+  command.currentRoundNumber === expectedRound &&
+  Number.isInteger(command.expectedVersion) &&
+  command.expectedVersion >= 0 &&
+  (!candidateRequired && candidate === undefined
+    ? true
+    : candidate !== undefined && /^[A-Z]$/u.test(candidate));
 
 export const executeRoomCreate = async (
   client: Pick<ServerSupabaseClient, "rpc">,
@@ -79,7 +84,7 @@ export const executeRoomCreate = async (
       p_categories: [...payload.categories],
       p_idempotency_key: String(command.idempotencyKey),
     });
-    return parseRoomMutationResponse(data, error);
+    return parseRoomMutationResponse(data, error, "lobby");
   } catch {
     return unavailable();
   }
@@ -107,7 +112,7 @@ export const executeRoomJoin = async (
       p_display_name: displayName,
       p_idempotency_key: String(command.idempotencyKey),
     });
-    return parseRoomMutationResponse(data, error);
+    return parseRoomMutationResponse(data, error, "lobby");
   } catch {
     return unavailable();
   }
@@ -116,17 +121,9 @@ export const executeRoomJoin = async (
 export const executeRoomStart = async (
   client: Pick<ServerSupabaseClient, "rpc">,
   command: StartGameCommand,
-): Promise<RoomStartResponse> => {
-  if (
-    !actorIsValid(command) ||
-    !isUuid(String(command.roomId)) ||
-    command.currentRoundNumber !== 0 ||
-    command.expectedVersion === null
-  ) {
-    return {
-      ok: false,
-      error: clientSafeError("INVALID_COMMAND"),
-    };
+): Promise<RoomMutationResponse> => {
+  if (!scopedCommandIsValid(command, 0) || command.expectedVersion === null) {
+    return invalid();
   }
 
   try {
@@ -135,32 +132,80 @@ export const executeRoomStart = async (
       expected_version: command.expectedVersion,
       p_idempotency_key: String(command.idempotencyKey),
     });
-    if (error !== null || data === null) {
-      return {
-        ok: false,
-        error: clientSafeError("SERVICE_UNAVAILABLE"),
-      };
-    }
-    const record = asRecord(data);
-    if (record?.ok === false) {
-      const domainError = clientSafeProviderError(data);
-      if (domainError.code === "NOT_IMPLEMENTED") {
-        return {
-          ok: false,
-          error: domainError,
-        };
-      }
-      return { ok: false, error: domainError };
-    }
-    return {
-      ok: true,
-      kind: "not_implemented",
-      roomId: command.roomId,
-    };
+    return parseRoomMutationResponse(data, error, "letter_selection");
   } catch {
-    return {
-      ok: false,
-      error: clientSafeError("SERVICE_UNAVAILABLE"),
-    };
+    return unavailable();
+  }
+};
+
+export const executeLetterReshuffle = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: ReshuffleLetterCommand,
+): Promise<RoomMutationResponse> => {
+  const expectedCandidateLetter =
+    typeof command.payload?.expectedCandidateLetter === "string"
+      ? command.payload.expectedCandidateLetter
+      : undefined;
+  if (
+    expectedCandidateLetter === undefined ||
+    !scopedCommandIsValid(
+      command,
+      command.currentRoundNumber,
+      expectedCandidateLetter,
+      true,
+    ) ||
+    command.currentRoundNumber < 1 ||
+    command.expectedVersion === null
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("letter_reshuffle", {
+      target_room_id: String(command.roomId),
+      expected_version: command.expectedVersion,
+      expected_candidate_letter: expectedCandidateLetter,
+      expected_round_number: command.currentRoundNumber,
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(data, error, "letter_selection");
+  } catch {
+    return unavailable();
+  }
+};
+
+export const executeLetterAccept = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: AcceptLetterCommand,
+): Promise<RoomMutationResponse> => {
+  const expectedCandidateLetter =
+    typeof command.payload?.expectedCandidateLetter === "string"
+      ? command.payload.expectedCandidateLetter
+      : undefined;
+  if (
+    expectedCandidateLetter === undefined ||
+    !scopedCommandIsValid(
+      command,
+      command.currentRoundNumber,
+      expectedCandidateLetter,
+      true,
+    ) ||
+    command.currentRoundNumber < 1 ||
+    command.expectedVersion === null
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("letter_accept", {
+      target_room_id: String(command.roomId),
+      expected_version: command.expectedVersion,
+      expected_candidate_letter: expectedCandidateLetter,
+      expected_round_number: command.currentRoundNumber,
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(data, error, "answering");
+  } catch {
+    return unavailable();
   }
 };

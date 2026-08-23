@@ -71,6 +71,9 @@ export interface LetterSelectionSnapshot extends SnapshotBase {
     readonly roundNumber: number;
     readonly candidateLetter: string;
     readonly acceptedLetter: null;
+    /** Rejections are scoped to this selection cycle and reset next round. */
+    readonly selectionCycle: number;
+    readonly version: number;
   };
   readonly currentRevealIndex: null;
 }
@@ -349,6 +352,8 @@ export const toSanitizedSnapshot = (
           roundNumber: round.roundNumber,
           candidateLetter: round.candidateLetter,
           acceptedLetter: null,
+          selectionCycle: round.selectionCycle ?? 0,
+          version: round.version ?? 0,
         },
         currentRevealIndex: null,
       };

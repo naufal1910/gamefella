@@ -28,6 +28,7 @@ export type Database = {
           current_round_number: number | null;
           current_reveal_index: number | null;
           version: number;
+          accepted_letters: string[];
           pool_version: string;
           created_at: string;
           updated_at: string;
@@ -45,6 +46,7 @@ export type Database = {
           current_round_number?: number | null;
           current_reveal_index?: number | null;
           version?: number;
+          accepted_letters?: string[];
           pool_version: string;
           created_at?: string;
           updated_at?: string;
@@ -120,6 +122,9 @@ export type Database = {
           candidate_letter: string;
           accepted_letter: string | null;
           rejected_letters: string[];
+          selection_cycle: number;
+          version: number;
+          last_command_idempotency_key: string | null;
           current_reveal_index: number | null;
           scores_frozen: boolean;
           category_scores: Json;
@@ -137,6 +142,9 @@ export type Database = {
           candidate_letter: string;
           accepted_letter?: string | null;
           rejected_letters?: string[];
+          selection_cycle?: number;
+          version?: number;
+          last_command_idempotency_key?: string | null;
           current_reveal_index?: number | null;
           scores_frozen?: boolean;
           category_scores?: Json;
@@ -203,7 +211,12 @@ export type Database = {
         Row: {
           auth_user_id: string;
           idempotency_key: string;
-          command_type: "room.create" | "room.join";
+          command_type:
+            | "room.create"
+            | "room.join"
+            | "game.start"
+            | "letter.reshuffle"
+            | "letter.accept";
           fingerprint: string;
           room_id: string | null;
           result: Json;
@@ -212,7 +225,12 @@ export type Database = {
         Insert: {
           auth_user_id: string;
           idempotency_key: string;
-          command_type: "room.create" | "room.join";
+          command_type:
+            | "room.create"
+            | "room.join"
+            | "game.start"
+            | "letter.reshuffle"
+            | "letter.accept";
           fingerprint: string;
           room_id?: string | null;
           result: Json;
@@ -259,6 +277,26 @@ export type Database = {
           target_room_id: string;
           expected_version: number;
           p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      letter_reshuffle: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          expected_candidate_letter: string;
+          p_idempotency_key: string;
+          expected_round_number?: number;
+        };
+        Returns: Json;
+      };
+      letter_accept: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          expected_candidate_letter: string;
+          p_idempotency_key: string;
+          expected_round_number?: number;
         };
         Returns: Json;
       };

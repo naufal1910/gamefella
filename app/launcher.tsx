@@ -14,13 +14,13 @@ import {
   MAX_CATEGORIES,
   MIN_CATEGORIES,
 } from "@/src/domain/config";
-import {
-  DOMAIN_ERROR_CODES,
-  clientSafeError,
-  type ClientSafeDomainError,
-  type DomainErrorCode,
-} from "@/src/domain/errors";
-import type { LobbySnapshot, SanitizedSnapshot } from "@/src/domain/snapshots";
+import { clientSafeError } from "@/src/domain/errors";
+import type {
+  AnsweringSnapshot,
+  LetterSelectionSnapshot,
+  LobbySnapshot,
+  SanitizedSnapshot,
+} from "@/src/domain/snapshots";
 
 import {
   parseRoomMutationResponse,
@@ -68,35 +68,6 @@ const randomKey = (): string => {
   }
 };
 
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
-const parseStartResponse = (
-  value: unknown,
-):
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: ClientSafeDomainError } => {
-  const response = asRecord(value);
-  if (response?.ok === false) {
-    const error = asRecord(response.error);
-    const code = error?.code;
-    if (
-      typeof code === "string" &&
-      (DOMAIN_ERROR_CODES as readonly string[]).includes(code)
-    ) {
-      return {
-        ok: false,
-        error: clientSafeError(code as DomainErrorCode),
-      };
-    }
-  }
-  return response?.ok === true
-    ? { ok: true }
-    : { ok: false, error: clientSafeError("SERVICE_UNAVAILABLE") };
-};
-
 const responseMessage = (
   response: RoomMutationResponse | RoomSyncResponse,
 ): string | null => (response.ok ? null : response.error.message);
@@ -130,11 +101,15 @@ export function Launcher() {
   const [joinCode, setJoinCode] = useState("");
   const [joinName, setJoinName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const realtimeRef = useRef<RoomRealtimeHandle | null>(null);
   const restoredRef = useRef(false);
   const restoreStartedRef = useRef(false);
   const createCommandRef = useRef<PendingCommandIdentity | null>(null);
   const joinCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const startCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const reshuffleCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const acceptCommandRef = useRef<PendingCommandIdentity | null>(null);
 
   useEffect(() => {
     if (client === null) {
@@ -459,6 +434,13 @@ export function Launcher() {
     }
     setBusy(true);
     setFormError(null);
+    const fingerprint = `${lobby.roomId}:start:${lobby.snapshot.room.version}`;
+    const identity = commandIdentityFor(
+      startCommandRef.current,
+      fingerprint,
+      randomKey,
+    );
+    startCommandRef.current = identity;
     try {
       const response = await fetch("/api/room/start", {
         method: "POST",
@@ -466,13 +448,18 @@ export function Launcher() {
         body: JSON.stringify({
           roomId: lobby.roomId,
           expectedVersion: lobby.snapshot.room.version,
-          idempotencyKey: randomKey(),
+          idempotencyKey: identity.key,
         }),
       });
-      const parsed = parseStartResponse(await response.json());
-      if (!parsed.ok) {
-        setFormError(parsed.error.message);
+      const parsed = parseRoomMutationResponse(
+        await response.json(),
+        null,
+        "letter_selection",
+      );
+      if (isDefinitiveMutationResponse(parsed)) {
+        startCommandRef.current = null;
       }
+      applyMutation(parsed);
     } catch {
       setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
     } finally {
@@ -493,10 +480,112 @@ export function Launcher() {
     lobby !== null && isLobby(lobby.snapshot)
       ? { ...lobby, snapshot: lobby.snapshot }
       : null;
-  const currentPlayer = currentLobby?.snapshot.players.find(
-    (player) => player.id === currentLobby.actorPlayerId,
+  const currentSelection:
+    (LobbyState & { readonly snapshot: LetterSelectionSnapshot }) | null =
+    lobby !== null && lobby.snapshot.state === "letter_selection"
+      ? { ...lobby, snapshot: lobby.snapshot }
+      : null;
+  const currentAnswering:
+    (LobbyState & { readonly snapshot: AnsweringSnapshot }) | null =
+    lobby !== null && lobby.snapshot.state === "answering"
+      ? { ...lobby, snapshot: lobby.snapshot }
+      : null;
+  const currentPlayer = lobby?.snapshot.players.find(
+    (player) => player.id === lobby.actorPlayerId,
   );
   const amHost = currentPlayer?.isHost === true;
+
+  const reshuffleLetter = async () => {
+    const selection = currentSelection;
+    if (selection === null) return;
+    if (!amHost) {
+      setFormError(clientSafeError("NOT_HOST").message);
+      return;
+    }
+    setBusy(true);
+    setPreviewing(true);
+    setFormError(null);
+    const candidate = selection.snapshot.currentRound.candidateLetter;
+    const fingerprint = `${selection.roomId}:reshuffle:${selection.snapshot.room.version}:${candidate}`;
+    const identity = commandIdentityFor(
+      reshuffleCommandRef.current,
+      fingerprint,
+      randomKey,
+    );
+    reshuffleCommandRef.current = identity;
+    try {
+      const response = await fetch("/api/room/reshuffle", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId: selection.roomId,
+          currentRoundNumber: selection.snapshot.currentRound.roundNumber,
+          expectedVersion: selection.snapshot.room.version,
+          expectedCandidateLetter: candidate,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const parsed = parseRoomMutationResponse(
+        await response.json(),
+        null,
+        "letter_selection",
+      );
+      if (isDefinitiveMutationResponse(parsed)) {
+        reshuffleCommandRef.current = null;
+      }
+      applyMutation(parsed);
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setPreviewing(false);
+      setBusy(false);
+    }
+  };
+
+  const acceptLetter = async () => {
+    const selection = currentSelection;
+    if (selection === null) return;
+    if (!amHost) {
+      setFormError(clientSafeError("NOT_HOST").message);
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    const candidate = selection.snapshot.currentRound.candidateLetter;
+    const fingerprint = `${selection.roomId}:accept:${selection.snapshot.room.version}:${candidate}`;
+    const identity = commandIdentityFor(
+      acceptCommandRef.current,
+      fingerprint,
+      randomKey,
+    );
+    acceptCommandRef.current = identity;
+    try {
+      const response = await fetch("/api/room/accept", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId: selection.roomId,
+          currentRoundNumber: selection.snapshot.currentRound.roundNumber,
+          expectedVersion: selection.snapshot.room.version,
+          expectedCandidateLetter: candidate,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const parsed = parseRoomMutationResponse(
+        await response.json(),
+        null,
+        "answering",
+      );
+      if (isDefinitiveMutationResponse(parsed)) {
+        acceptCommandRef.current = null;
+      }
+      applyMutation(parsed);
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (currentLobby !== null) {
     const snapshot = currentLobby.snapshot;
@@ -610,6 +699,206 @@ export function Launcher() {
     );
   }
 
+  if (currentSelection !== null) {
+    const snapshot = currentSelection.snapshot;
+    return (
+      <section
+        aria-labelledby="selection-title"
+        className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
+              Gamefella · ABC 5 Dasar
+            </p>
+            <h1
+              id="selection-title"
+              className="mt-2 text-3xl font-bold tracking-tight"
+            >
+              Choose the round letter
+            </h1>
+            <p className="mt-2 text-sm text-slate-600">
+              Round {snapshot.currentRound.roundNumber} of{" "}
+              {snapshot.room.totalRounds}
+            </p>
+          </div>
+          <div className="rounded-xl bg-indigo-50 px-4 py-3 text-right">
+            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+              Room code
+            </p>
+            <code className="text-2xl font-bold tracking-[0.2em] text-indigo-950">
+              {snapshot.room.code}
+            </code>
+          </div>
+        </div>
+
+        <p className="mt-4 text-sm text-slate-600" aria-live="polite">
+          {connectionLabel(connection)}
+        </p>
+        {formError !== null && (
+          <p
+            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            role="alert"
+          >
+            {formError}
+          </p>
+        )}
+
+        <div
+          className={`mt-8 rounded-2xl border-2 border-indigo-200 bg-indigo-50 p-8 text-center ${previewing ? "animate-pulse" : ""}`}
+          aria-busy={previewing}
+          aria-live="polite"
+        >
+          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-800">
+            Server-selected candidate
+          </p>
+          <p
+            className="mt-3 text-8xl font-black leading-none tracking-tight text-indigo-950"
+            aria-label={`Candidate letter ${snapshot.currentRound.candidateLetter}`}
+          >
+            {snapshot.currentRound.candidateLetter}
+          </p>
+          <p className="mt-4 text-sm text-slate-700">
+            Preview animation is presentation-only; the server decides every
+            letter.
+          </p>
+        </div>
+
+        <div className="mt-6 rounded-xl bg-slate-50 p-4">
+          <h2 className="font-semibold text-slate-900">Players</h2>
+          <ul
+            className="mt-3 grid gap-2 sm:grid-cols-2"
+            aria-label="Players in this room"
+          >
+            {snapshot.players.map((player) => (
+              <li
+                key={String(player.id)}
+                className="rounded-lg bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                <span>{player.displayName}</span>
+                {player.isHost && (
+                  <span className="ml-2 font-semibold text-indigo-700">
+                    · Game Master
+                  </span>
+                )}
+                <span className="ml-2 text-xs text-slate-500">
+                  {player.connectionStatus === "online"
+                    ? "Online"
+                    : player.connectionStatus === "reconnecting"
+                      ? "Reconnecting"
+                      : "Offline"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="mt-6 rounded-xl border border-slate-200 p-4">
+          <h2 className="font-semibold text-slate-900">Game Master controls</h2>
+          {amHost ? (
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => void reshuffleLetter()}
+                disabled={busy}
+                aria-label="Reshuffle the server-selected candidate letter"
+                className="rounded-lg border border-indigo-300 bg-white px-5 py-3 font-semibold text-indigo-800 transition hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+              >
+                {previewing ? "Selecting…" : "Reshuffle letter"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void acceptLetter()}
+                disabled={busy}
+                aria-label={`Accept candidate letter ${snapshot.currentRound.candidateLetter}`}
+                className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white transition hover:bg-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+              >
+                {busy && !previewing ? "Accepting…" : "Accept letter"}
+              </button>
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-slate-700">
+              Read-only selection. Waiting for the Game Master to reshuffle or
+              accept.
+            </p>
+          )}
+        </div>
+
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <p className="text-sm text-slate-600">
+            Selection cycle {snapshot.currentRound.selectionCycle + 1}
+          </p>
+          <button
+            type="button"
+            onClick={() => void syncRoom(currentSelection.roomId)}
+            className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+          >
+            Refresh authoritative snapshot
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (currentAnswering !== null) {
+    const snapshot = currentAnswering.snapshot;
+    return (
+      <section
+        aria-labelledby="answering-title"
+        className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+      >
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
+          Gamefella · ABC 5 Dasar
+        </p>
+        <h1
+          id="answering-title"
+          className="mt-2 text-3xl font-bold tracking-tight"
+        >
+          Round {snapshot.currentRound.roundNumber} is answering
+        </h1>
+        <p className="mt-4 text-sm text-slate-600" aria-live="polite">
+          {connectionLabel(connection)}
+        </p>
+        {formError !== null && (
+          <p
+            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            role="alert"
+          >
+            {formError}
+          </p>
+        )}
+        <div className="mt-6 rounded-xl bg-slate-50 p-5">
+          <p className="text-sm font-semibold text-slate-700">
+            Accepted letter
+          </p>
+          <p
+            className="mt-1 text-4xl font-black text-indigo-950"
+            aria-label={`Accepted letter ${snapshot.currentRound.acceptedLetter}`}
+          >
+            {snapshot.currentRound.acceptedLetter}
+          </p>
+          <p className="mt-4 text-sm text-slate-700">
+            Answer entry will appear here. Your submission is currently{" "}
+            {snapshot.ownSubmission.status}.
+          </p>
+        </div>
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <p className="text-sm text-slate-600">
+            {snapshot.players.filter((player) => player.hasSubmitted).length}/
+            {snapshot.players.length} players submitted
+          </p>
+          <button
+            type="button"
+            onClick={() => void syncRoom(currentAnswering.roomId)}
+            className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+          >
+            Refresh authoritative snapshot
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   const sessionMessage = (() => {
     switch (status.kind) {
       case "ready":
@@ -629,7 +918,7 @@ export function Launcher() {
       className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
     >
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-        Gamefella · M2
+        Gamefella · M3
       </p>
       <h1
         id="launcher-title"

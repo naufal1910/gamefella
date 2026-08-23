@@ -578,6 +578,9 @@ export class MvpGameService {
         status: "letter_selection",
         candidateLetter,
         rejectedLetters: [],
+        selectionCycle: 0,
+        version: 0,
+        lastCommandIdempotencyKey: String(command.idempotencyKey),
         acceptedLetter: null,
         currentRevealIndex: null,
         submissions: [],
@@ -619,6 +622,9 @@ export class MvpGameService {
       const now = this.now();
       round.rejectedLetters = next.rejectedLetters;
       round.candidateLetter = next.candidateLetter;
+      round.selectionCycle = (round.selectionCycle ?? 0) + 1;
+      round.version = (round.version ?? 0) + 1;
+      round.lastCommandIdempotencyKey = String(command.idempotencyKey);
       this.bumpMeaningfulActivity(room, now);
       return {
         roomId: room.id,
@@ -642,6 +648,8 @@ export class MvpGameService {
       }
       const now = this.now();
       round.acceptedLetter = round.candidateLetter;
+      round.version = (round.version ?? 0) + 1;
+      round.lastCommandIdempotencyKey = String(command.idempotencyKey);
       round.status = "answering";
       round.submissions = room.players.map((player) =>
         this.newSubmission(room, round, player.id, now),
@@ -869,6 +877,9 @@ export class MvpGameService {
         status: "letter_selection",
         candidateLetter,
         rejectedLetters: [],
+        selectionCycle: 0,
+        version: 0,
+        lastCommandIdempotencyKey: String(command.idempotencyKey),
         acceptedLetter: null,
         currentRevealIndex: null,
         submissions: [],

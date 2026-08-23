@@ -453,12 +453,22 @@ export const parseSanitizedSnapshot = (
         currentRound === null ? null : asInteger(currentRound.roundNumber, 1);
       const candidateLetter =
         currentRound === null ? null : asString(currentRound.candidateLetter);
+      const selectionCycle =
+        currentRound === null || currentRound.selectionCycle === undefined
+          ? 0
+          : asInteger(currentRound.selectionCycle);
+      const roundVersion =
+        currentRound === null || currentRound.version === undefined
+          ? 0
+          : asInteger(currentRound.version);
       if (
         players === null ||
         categories === null ||
         currentRound === null ||
         roundNumber === null ||
         candidateLetter === null ||
+        selectionCycle === null ||
+        roundVersion === null ||
         payload.currentRevealIndex !== null
       ) {
         return null;
@@ -468,7 +478,13 @@ export const parseSanitizedSnapshot = (
         state: "letter_selection",
         players,
         categories,
-        currentRound: { roundNumber, candidateLetter, acceptedLetter: null },
+        currentRound: {
+          roundNumber,
+          candidateLetter,
+          acceptedLetter: null,
+          selectionCycle,
+          version: roundVersion,
+        },
         currentRevealIndex: null,
       } satisfies LetterSelectionSnapshot;
     }
