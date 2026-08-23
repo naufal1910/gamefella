@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { getAuthenticatedAnonymousActor } from "@/src/lib/supabase/actor";
-import {
-  createPrivilegedSupabaseClient,
-  createServerSupabaseClient,
-} from "@/src/lib/supabase/server";
+import { ensureRoomPresenceObserver } from "@/src/features/room/presence-observer";
+import { createServerSupabaseClient } from "@/src/lib/supabase/server";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -36,48 +34,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false }, { status: 403 });
     }
 
-    const privileged = createPrivilegedSupabaseClient();
-    const channel = privileged.channel(`room:${roomId}`, {
-      config: { private: true },
-    });
-    let activePlayerIds: string[];
-    try {
-      activePlayerIds = await new Promise<string[]>((resolve, reject) => {
-        const timeout = setTimeout(
-          () => reject(new Error("presence timeout")),
-          5_000,
-        );
-        channel.on("presence", { event: "sync" }, () => {
-          clearTimeout(timeout);
-          const ids = Object.values(channel.presenceState()).flatMap(
-            (entries) =>
-              entries.flatMap((entry) =>
-                typeof entry.playerId === "string" ? [entry.playerId] : [],
-              ),
-          );
-          resolve([...new Set(ids)]);
-        });
-        channel.subscribe((status) => {
-          if (
-            status === "CHANNEL_ERROR" ||
-            status === "TIMED_OUT" ||
-            status === "CLOSED"
-          ) {
-            clearTimeout(timeout);
-            reject(new Error("presence unavailable"));
-          }
-        });
-      });
-    } finally {
-      await privileged.removeChannel(channel);
-    }
-    const reconciled = await privileged.rpc("room_reconcile_presence", {
-      target_room_id: roomId,
-      active_player_ids: activePlayerIds,
-    });
-    if (reconciled.error !== null || reconciled.data !== true) {
-      return NextResponse.json({ ok: false }, { status: 503 });
-    }
+    ensureRoomPresenceObserver(roomId);
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ ok: false }, { status: 503 });

@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
 import { createRoomRealtimeHandle } from "../src/features/room/realtime";
+import { departedPresencePlayers } from "../src/features/room/presence-state";
 import type { Database } from "../src/lib/supabase/database.types";
 
 const makeChannel = () => {
@@ -66,5 +67,16 @@ describe("room realtime boundary", () => {
     handlers.get("presence:leave")?.({});
     expect(onPresenceLeave).toHaveBeenCalledOnce();
     expect(onInvalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("room presence observer", () => {
+  it("derives departures only from successive synchronized states", () => {
+    expect(
+      departedPresencePlayers(
+        new Set(["player-1", "player-2"]),
+        new Set(["player-2", "player-3"]),
+      ),
+    ).toEqual(["player-1"]);
   });
 });

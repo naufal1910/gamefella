@@ -237,8 +237,8 @@ export type Database = {
         };
         Returns: boolean;
       };
-      room_reconcile_presence: {
-        Args: { target_room_id: string; active_player_ids: string[] };
+      room_reconcile_departures: {
+        Args: { target_room_id: string; departed_player_ids: string[] };
         Returns: boolean;
       };
       room_create: {

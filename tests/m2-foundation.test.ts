@@ -309,18 +309,17 @@ describe("M2 room/lobby Supabase command boundary", () => {
     });
   });
 
-  it("reconciles only players absent from trusted presence state", async () => {
+  it("reconciles only server-observed presence departures", async () => {
     const room = await database.query<{ id: string }>(
       `select id from public.rooms limit 1`,
     );
     const roomId = room.rows[0]?.id;
-    const active = await database.query<{ id: string }>(`
-      select id from public.players where room_id = '${roomId}'
-        and auth_user_id = '${actorId(1)}'
-    `);
     await database.query<ResultRow>(`
-      select public.room_reconcile_presence(
-        '${roomId}', array['${active.rows[0]?.id}']::uuid[]
+      select public.room_reconcile_departures(
+        '${roomId}', array(
+          select id from public.players where room_id = '${roomId}'
+            and auth_user_id <> '${actorId(1)}'
+        )
       ) as result
     `);
     const statuses = await database.query<{ connection_status: string }>(`
