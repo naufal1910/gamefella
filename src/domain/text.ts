@@ -1,7 +1,10 @@
 import { MAX_ANSWER_LENGTH } from "./config";
 import { DomainError } from "./errors";
 
-const characterCount = (value: string): number => [...value].length;
+export const characterCount = (value: string): number => [...value].length;
+
+export const truncateCharacters = (value: string, maximum: number): string =>
+  [...value].slice(0, maximum).join("");
 
 /** MVP normalization is deliberately mechanical; it does not validate meaning. */
 export const normalizeText = (value: string): string =>

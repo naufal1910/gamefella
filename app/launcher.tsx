@@ -16,6 +16,7 @@ import {
   MIN_CATEGORIES,
 } from "@/src/domain/config";
 import { clientSafeError } from "@/src/domain/errors";
+import { characterCount, truncateCharacters } from "@/src/domain/text";
 import type {
   AnsweringSnapshot,
   LetterSelectionSnapshot,
@@ -86,6 +87,55 @@ const connectionLabel = (status: Connection): string => {
 
 const isLobby = (snapshot: SanitizedSnapshot): snapshot is LobbySnapshot =>
   snapshot.state === "lobby";
+
+type AnswerInputProps = {
+  readonly categoryId: string;
+  readonly categoryName: string;
+  readonly initialValue: string;
+  readonly onDirty: () => void;
+};
+
+function AnswerInput({
+  categoryId,
+  categoryName,
+  initialValue,
+  onDirty,
+}: AnswerInputProps) {
+  const [value, setValue] = useState(initialValue);
+
+  return (
+    <div>
+      <label
+        htmlFor={`answer-${categoryId}`}
+        className="block text-sm font-semibold text-slate-900"
+      >
+        {categoryName}
+      </label>
+      <input
+        id={`answer-${categoryId}`}
+        name={categoryId}
+        type="text"
+        value={value}
+        autoComplete="off"
+        onChange={(event) => {
+          setValue(
+            truncateCharacters(event.currentTarget.value, MAX_ANSWER_LENGTH),
+          );
+          onDirty();
+        }}
+        aria-describedby={`answer-help-${categoryId}`}
+        className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-100"
+      />
+      <p
+        id={`answer-help-${categoryId}`}
+        className="mt-1 text-xs text-slate-500"
+      >
+        Plain text; empty is allowed. {characterCount(value)}/
+        {MAX_ANSWER_LENGTH} characters.
+      </p>
+    </div>
+  );
+}
 
 export function Launcher() {
   const [status, setStatus] = useState<AnonymousSessionResult>(initialStatus);
@@ -1075,34 +1125,15 @@ export function Launcher() {
                   (answer) => String(answer.categoryId) === categoryId,
                 )?.rawValue ?? "";
               return (
-                <div key={categoryId}>
-                  <label
-                    htmlFor={`answer-${categoryId}`}
-                    className="block text-sm font-semibold text-slate-900"
-                  >
-                    {category.name}
-                  </label>
-                  <input
-                    id={`answer-${categoryId}`}
-                    name={categoryId}
-                    type="text"
-                    defaultValue={value}
-                    maxLength={MAX_ANSWER_LENGTH}
-                    autoComplete="off"
-                    onChange={() => {
-                      setDraftDirty(true);
-                    }}
-                    aria-describedby={`answer-help-${categoryId}`}
-                    className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-100"
-                  />
-                  <p
-                    id={`answer-help-${categoryId}`}
-                    className="mt-1 text-xs text-slate-500"
-                  >
-                    Plain text; empty is allowed. {value.length}/
-                    {MAX_ANSWER_LENGTH} characters.
-                  </p>
-                </div>
+                <AnswerInput
+                  key={categoryId}
+                  categoryId={categoryId}
+                  categoryName={category.name}
+                  initialValue={value}
+                  onDirty={() => {
+                    setDraftDirty(true);
+                  }}
+                />
               );
             })}
           </fieldset>

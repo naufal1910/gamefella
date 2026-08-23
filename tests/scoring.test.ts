@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { calculateFrozenRoundScores } from "../src/domain/scoring.js";
-import { normalizeAnswer } from "../src/domain/text.js";
+import {
+  characterCount,
+  normalizeAnswer,
+  truncateCharacters,
+} from "../src/domain/text.js";
 import {
   asCategoryId,
   asPlayerId,
@@ -17,6 +21,14 @@ describe("normalization and authoritative scoring", () => {
   it("normalizes only outer whitespace, case, and repeated spaces", () => {
     expect(normalizeAnswer("  JERUK   MANIS ")).toBe("jeruk manis");
     expect(normalizeAnswer("Jambu")).not.toBe(normalizeAnswer("Jambu Air"));
+  });
+
+  it("counts and truncates answer text by Unicode code point", () => {
+    const eightyEmoji = "😀".repeat(80);
+
+    expect(characterCount(eightyEmoji)).toBe(80);
+    expect(truncateCharacters(`${eightyEmoji}x`, 80)).toBe(eightyEmoji);
+    expect(truncateCharacters("", 80)).toBe("");
   });
 
   it("calculates 100 for matches, 50 for unique, and 0 for empty/unsubmitted", () => {
