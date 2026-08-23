@@ -1,0 +1,23 @@
+{
+  "name": "gamefella",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/letters.test.ts tests/leaderboard.test.ts tests/room-code.test.ts",
+    "test:integration": "vitest run tests/state-machine.integration.test.ts tests/reconnect-expiry.integration.test.ts",
+    "security": "node scripts/check-client-secrets.mjs && vitest run tests/security.test.ts tests/privacy.test.ts tests/schema-rls.test.ts",
+    "check": "npm run format:check && npm run typecheck && npm test && npm run security"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.6",
+    "@types/node": "^22.10.2",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.11"
+  }
+}
