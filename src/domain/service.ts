@@ -311,30 +311,34 @@ export class MvpGameService {
   ): PresenceOutcome {
     try {
       this.assertAuthenticatedActor(actor);
-      const result = this.mutateRoom(roomId, (room) => {
-        const player = this.requireMember(room, actor.authUserId);
-        if (room.state === "expired") {
-          throw new DomainError("ROOM_EXPIRED");
-        }
-        if (room.state === "closed") {
-          throw new DomainError("ROOM_CLOSED");
-        }
-        const now = iso(at);
-        room.players = room.players.map((candidate) =>
-          candidate.id === player.id
-            ? {
-                ...candidate,
-                connectionStatus: "reconnecting",
-                lastSeenAt: now,
-                graceUntil: iso(
-                  new Date(at.getTime() + this.config.reconnectGracePeriodMs),
-                ),
-              }
-            : candidate,
-        );
-        this.bumpPresence(room, at);
-        return { ok: true as const, roomId: room.id };
-      });
+      const result = this.mutateRoom(
+        roomId,
+        (room) => {
+          const player = this.requireMember(room, actor.authUserId);
+          if (room.state === "expired") {
+            throw new DomainError("ROOM_EXPIRED");
+          }
+          if (room.state === "closed") {
+            throw new DomainError("ROOM_CLOSED");
+          }
+          const now = iso(at);
+          room.players = room.players.map((candidate) =>
+            candidate.id === player.id
+              ? {
+                  ...candidate,
+                  connectionStatus: "reconnecting",
+                  lastSeenAt: now,
+                  graceUntil: iso(
+                    new Date(at.getTime() + this.config.reconnectGracePeriodMs),
+                  ),
+                }
+              : candidate,
+          );
+          this.bumpPresence(room, at);
+          return { ok: true as const, roomId: room.id };
+        },
+        at,
+      );
       return result;
     } catch (error) {
       return { ok: false, error: toClientSafeError(error) };
@@ -346,20 +350,11 @@ export class MvpGameService {
     const deletedRoomIds: RoomId[] = [];
 
     for (const [roomId, existing] of this.rooms) {
-      let room = existing;
-      let markedNow = false;
-      if (
-        room.state !== "expired" &&
-        new Date(room.expiresAt).getTime() <= at.getTime()
-      ) {
-        room = clone(room);
-        room.state = "expired";
-        room.expiredAt = iso(at);
-        room.updatedAt = iso(at);
-        room.version += 1;
-        this.rooms.set(roomId, room);
+      const wasExpired = existing.state === "expired";
+      const room = this.expireRoomIfDue(roomId, existing, at);
+      const markedNow = !wasExpired && room.state === "expired";
+      if (markedNow) {
         markedExpiredRoomIds.push(roomId);
-        markedNow = true;
       }
 
       if (
@@ -382,14 +377,18 @@ export class MvpGameService {
 
   closeFinalRoom(roomId: RoomId, at: Date = this.now()): PresenceOutcome {
     try {
-      const result = this.mutateRoom(roomId, (room) => {
-        if (room.state !== "final_result") {
-          throw new DomainError("INVALID_STATE");
-        }
-        room.state = "closed";
-        this.bumpPresence(room, at);
-        return { ok: true as const, roomId: room.id };
-      });
+      const result = this.mutateRoom(
+        roomId,
+        (room) => {
+          if (room.state !== "final_result") {
+            throw new DomainError("INVALID_STATE");
+          }
+          room.state = "closed";
+          this.bumpPresence(room, at);
+          return { ok: true as const, roomId: room.id };
+        },
+        at,
+      );
       return result;
     } catch (error) {
       return { ok: false, error: toClientSafeError(error) };
@@ -1059,15 +1058,39 @@ export class MvpGameService {
     return room.players.find((player) => player.authUserId === authUserId);
   }
 
-  private mutateRoom<T>(roomId: RoomId, mutation: (room: Room) => T): T {
+  private mutateRoom<T>(
+    roomId: RoomId,
+    mutation: (room: Room) => T,
+    at: Date = this.now(),
+  ): T {
     const existing = this.rooms.get(roomId);
     if (existing === undefined) {
       throw new DomainError("ROOM_NOT_FOUND");
     }
-    const working = clone(existing);
+    const current = this.expireRoomIfDue(roomId, existing, at);
+    if (current.state === "expired") {
+      throw new DomainError("ROOM_EXPIRED");
+    }
+    const working = clone(current);
     const result = mutation(working);
     this.rooms.set(roomId, working);
     return result;
+  }
+
+  private expireRoomIfDue(roomId: RoomId, room: Room, at: Date): Room {
+    if (
+      room.state === "expired" ||
+      new Date(room.expiresAt).getTime() > at.getTime()
+    ) {
+      return room;
+    }
+    const expired = clone(room);
+    expired.state = "expired";
+    expired.expiredAt = iso(at);
+    expired.updatedAt = iso(at);
+    expired.version += 1;
+    this.rooms.set(roomId, expired);
+    return expired;
   }
 
   private successFromReceipt(

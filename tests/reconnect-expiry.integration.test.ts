@@ -163,6 +163,50 @@ describe("reconnect, session loss, and temporary-room lifecycle", () => {
     expect(service.receiptRetainedForTest("host", "create")).toBe(true);
   });
 
+  it("lazily marks elapsed rooms and rejects activity before cleanup runs", () => {
+    let now = new Date("2025-01-01T00:00:00.000Z");
+    const host = actor("host");
+    const service = new MvpGameService({
+      clock: () => new Date(now.getTime()),
+      roomCodeRandomIndex: () => 0,
+    });
+    const created = createRoom(service, host, "create");
+    const version = created.snapshot.room.version;
+    now = new Date(now.getTime() + DAY_MS);
+
+    const lateJoin = service.execute({
+      type: "room.join",
+      actor: actor("late-player"),
+      idempotencyKey: key("late-join"),
+      roomId: null,
+      currentRoundNumber: null,
+      expectedVersion: null,
+      payload: {
+        roomCode: created.snapshot.room.code,
+        displayName: "Late Player",
+      },
+    });
+    assertFailureCode(lateJoin, "ROOM_EXPIRED");
+    expect(service.getAuthoritativeRoomForTest(created.roomId)?.state).toBe(
+      "expired",
+    );
+
+    const lateMutation = service.execute({
+      type: "game.start",
+      actor: host,
+      idempotencyKey: key("late-start"),
+      roomId: created.roomId,
+      currentRoundNumber: 0,
+      expectedVersion: version,
+      payload: {},
+    });
+    assertFailureCode(lateMutation, "ROOM_EXPIRED");
+    expect(service.receiptRetainedForTest("late-player", "late-join")).toBe(
+      false,
+    );
+    expect(service.receiptRetainedForTest("host", "late-start")).toBe(false);
+  });
+
   it("moves expiry on meaningful room activity but not on a presence-only reconnect", () => {
     let now = new Date("2025-01-01T00:00:00.000Z");
     const host = actor("host");
