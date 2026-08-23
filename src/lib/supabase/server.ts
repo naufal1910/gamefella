@@ -1,9 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
 import type { Database } from "./database.types";
-import { getPublicSupabaseEnv } from "./env";
+import { getPublicSupabaseEnv, getServerSupabaseSecret } from "./env";
 
 export type ServerSupabaseClient = SupabaseClient<Database>;
 
@@ -29,3 +30,10 @@ export const createServerSupabaseClient =
       },
     });
   };
+
+export const createPrivilegedSupabaseClient = (): ServerSupabaseClient => {
+  const { url } = getPublicSupabaseEnv();
+  return createClient<Database>(url, getServerSupabaseSecret(), {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+};

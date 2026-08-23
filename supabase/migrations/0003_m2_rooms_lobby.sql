@@ -612,16 +612,42 @@ begin
 end;
 $$;
 
+create or replace function public.room_reconcile_presence(
+  target_room_id uuid,
+  active_player_ids uuid[]
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if target_room_id is null or active_player_ids is null then
+    return false;
+  end if;
+  update public.players
+  set connection_status = 'reconnecting',
+      last_seen_at = now(),
+      grace_until = now() + interval '30 seconds'
+  where room_id = target_room_id
+    and connection_status = 'online'
+    and not (id = any(active_player_ids));
+  return true;
+end;
+$$;
+
 revoke all on function public.room_sync(uuid) from public, anon;
 revoke all on function public.room_sync_foundation(uuid) from public, anon, authenticated;
 revoke all on function public.room_create(text, integer, jsonb, text) from public, anon;
 revoke all on function public.room_join(text, text, text) from public, anon;
 revoke all on function public.room_start(uuid, bigint, text) from public, anon;
 revoke all on function public.room_set_connection_status(uuid, public.connection_status) from public, anon;
+revoke all on function public.room_reconcile_presence(uuid, uuid[]) from public, anon, authenticated;
 grant execute on function public.room_sync(uuid) to authenticated;
 grant execute on function public.room_create(text, integer, jsonb, text) to authenticated;
 grant execute on function public.room_join(text, text, text) to authenticated;
 grant execute on function public.room_start(uuid, bigint, text) to authenticated;
 grant execute on function public.room_set_connection_status(uuid, public.connection_status) to authenticated;
+grant execute on function public.room_reconcile_presence(uuid, uuid[]) to service_role;
 
 commit;

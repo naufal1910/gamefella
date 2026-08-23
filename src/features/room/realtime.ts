@@ -27,6 +27,7 @@ export interface RoomRealtimeHandle {
 export const createRoomRealtimeHandle = (
   client: SupabaseClient<Database>,
   roomId: string,
+  playerId: string,
   callbacks: RoomRealtimeCallbacks,
 ): RoomRealtimeHandle => {
   const channel = client
@@ -65,7 +66,7 @@ export const createRoomRealtimeHandle = (
       return result === "ok" ? "ok" : "error";
     },
     trackConnectionStatus: async (status) => {
-      const result = await channel.track({ status });
+      const result = await channel.track({ status, playerId });
       return result === "ok" ? "ok" : "error";
     },
   };

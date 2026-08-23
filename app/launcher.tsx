@@ -283,12 +283,16 @@ export function Launcher() {
       return undefined;
     }
     const roomId = activeRoomId;
-    const realtime = createRoomRealtimeHandle(client, roomId, {
+    const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
       onInvalidate: () => {
         void syncRoom(roomId);
       },
       onPresenceLeave: () => {
-        void syncRoom(roomId);
+        void fetch("/api/room/reconcile", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ roomId }),
+        }).then(() => syncRoom(roomId));
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {
