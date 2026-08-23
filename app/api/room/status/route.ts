@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 
 import { getAuthenticatedAnonymousActor } from "@/src/lib/supabase/actor";
 import { createServerSupabaseClient } from "@/src/lib/supabase/server";
-import { ensureRoomPresenceObserver } from "@/src/features/room/presence-observer";
 
 const statuses = ["online", "reconnecting", "offline"] as const;
 
@@ -32,7 +31,6 @@ export async function POST(request: Request) {
     if ((await getAuthenticatedAnonymousActor(client)) === null) {
       return NextResponse.json({ ok: false }, { status: 401 });
     }
-    ensureRoomPresenceObserver(payload.roomId.trim());
     const { data, error } = await client.rpc("room_set_connection_status", {
       target_room_id: payload.roomId.trim(),
       next_status: payload.status as (typeof statuses)[number],

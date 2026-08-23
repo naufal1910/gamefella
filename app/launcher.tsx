@@ -288,11 +288,7 @@ export function Launcher() {
         void syncRoom(roomId);
       },
       onPresenceLeave: () => {
-        void fetch("/api/room/reconcile", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ roomId }),
-        }).then(() => syncRoom(roomId));
+        void syncRoom(roomId);
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {

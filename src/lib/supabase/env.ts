@@ -3,16 +3,6 @@ export interface PublicSupabaseEnv {
   readonly publishableKey: string;
 }
 
-export const getServerSupabaseSecret = (
-  environment: Readonly<Record<string, string | undefined>> = process.env,
-): string => {
-  const secret = environment.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (secret === undefined || secret.length === 0) {
-    throw new PublicSupabaseConfigurationError();
-  }
-  return secret;
-};
-
 export class PublicSupabaseConfigurationError extends Error {
   constructor() {
     super("Supabase public configuration is unavailable.");

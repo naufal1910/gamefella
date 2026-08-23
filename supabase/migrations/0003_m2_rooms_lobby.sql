@@ -613,30 +613,6 @@ begin
 end;
 $$;
 
-create or replace function public.room_reconcile_departures(
-  target_room_id uuid,
-  departed_player_ids uuid[]
-)
-returns boolean
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  if target_room_id is null or departed_player_ids is null then
-    return false;
-  end if;
-  update public.players
-  set connection_status = 'reconnecting',
-      last_seen_at = now(),
-      grace_until = now() + interval '30 seconds'
-  where room_id = target_room_id
-    and connection_status = 'online'
-    and id = any(departed_player_ids);
-  return true;
-end;
-$$;
-
 create policy "room members receive lobby realtime"
 on realtime.messages
 for select
@@ -673,12 +649,10 @@ revoke all on function public.room_create(text, integer, jsonb, text) from publi
 revoke all on function public.room_join(text, text, text) from public, anon;
 revoke all on function public.room_start(uuid, bigint, text) from public, anon;
 revoke all on function public.room_set_connection_status(uuid, public.connection_status) from public, anon;
-revoke all on function public.room_reconcile_departures(uuid, uuid[]) from public, anon, authenticated;
 grant execute on function public.room_sync(uuid) to authenticated;
 grant execute on function public.room_create(text, integer, jsonb, text) to authenticated;
 grant execute on function public.room_join(text, text, text) to authenticated;
 grant execute on function public.room_start(uuid, bigint, text) to authenticated;
 grant execute on function public.room_set_connection_status(uuid, public.connection_status) to authenticated;
-grant execute on function public.room_reconcile_departures(uuid, uuid[]) to service_role;
 
 commit;

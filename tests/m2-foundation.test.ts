@@ -44,7 +44,6 @@ describe("M2 room/lobby Supabase command boundary", () => {
       alter table realtime.messages enable row level security;
       create role anon;
       create role authenticated;
-      create role service_role;
       grant select, insert on realtime.messages to authenticated;
       create function auth.uid() returns uuid language sql stable as
         'select nullif(current_setting(''request.jwt.claim.sub'', true), '''')::uuid';
@@ -307,31 +306,6 @@ describe("M2 room/lobby Supabase command boundary", () => {
       connection_status: "online",
       grace_until: null,
     });
-  });
-
-  it("reconciles only server-observed presence departures", async () => {
-    const room = await database.query<{ id: string }>(
-      `select id from public.rooms limit 1`,
-    );
-    const roomId = room.rows[0]?.id;
-    await database.query<ResultRow>(`
-      select public.room_reconcile_departures(
-        '${roomId}', array(
-          select id from public.players where room_id = '${roomId}'
-            and auth_user_id <> '${actorId(1)}'
-        )
-      ) as result
-    `);
-    const statuses = await database.query<{ connection_status: string }>(`
-      select connection_status from public.players
-      where room_id = '${roomId}' order by joined_order
-    `);
-    expect(statuses.rows[0]?.connection_status).toBe("online");
-    expect(
-      statuses.rows
-        .slice(1)
-        .every((player) => player.connection_status === "reconnecting"),
-    ).toBe(true);
   });
 
   it("binds presence identity to the authenticated room membership", async () => {
