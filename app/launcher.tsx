@@ -278,35 +278,27 @@ export function Launcher() {
     [syncRoom],
   );
 
-  const reconcilePresenceLeave = useCallback(
-    async (roomId: string, departedPlayerId: string) => {
-      try {
-        const response = await fetch("/api/room/status", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ roomId, departedPlayerId }),
-        });
-        if (response.ok) {
-          await syncRoom(roomId);
-        }
-      } catch {
-        setConnection("reconnecting");
-      }
-    },
-    [syncRoom],
-  );
-
   useEffect(() => {
     if (client === null || activeRoomId === null || activePlayerId === null) {
       return undefined;
     }
     const roomId = activeRoomId;
-    const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
+    let departureSync: number | null = null;
+    const heartbeat = window.setInterval(() => {
+      void persistConnectionStatus(roomId, "online", true);
+    }, 10_000);
+    const realtime = createRoomRealtimeHandle(client, roomId, {
       onInvalidate: () => {
         void syncRoom(roomId);
       },
-      onPresenceLeave: (departedPlayerId) => {
-        void reconcilePresenceLeave(roomId, departedPlayerId);
+      onPresenceLeave: () => {
+        void syncRoom(roomId);
+        if (departureSync !== null) {
+          window.clearTimeout(departureSync);
+        }
+        departureSync = window.setTimeout(() => {
+          void syncRoom(roomId);
+        }, 31_000);
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {
@@ -336,6 +328,10 @@ export function Launcher() {
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
       }
+      window.clearInterval(heartbeat);
+      if (departureSync !== null) {
+        window.clearTimeout(departureSync);
+      }
       void realtime.trackConnectionStatus("offline");
       void persistConnectionStatus(roomId, "offline", true);
       void client.removeChannel(realtime.channel);
@@ -345,7 +341,6 @@ export function Launcher() {
     activeRoomId,
     client,
     persistConnectionStatus,
-    reconcilePresenceLeave,
     syncRoom,
   ]);
 

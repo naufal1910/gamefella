@@ -34,7 +34,7 @@ describe("room realtime boundary", () => {
     const statuses: string[] = [];
     const onInvalidate = vi.fn();
     const onPresenceLeave = vi.fn();
-    const handle = createRoomRealtimeHandle(client, "room-1", "player-1", {
+    const handle = createRoomRealtimeHandle(client, "room-1", {
       onInvalidate,
       onStatusChange: (status) => statuses.push(status),
       onPresenceLeave,
@@ -58,14 +58,9 @@ describe("room realtime boundary", () => {
     await expect(handle.trackConnectionStatus("reconnecting")).resolves.toBe(
       "ok",
     );
-    expect(channel.track).toHaveBeenCalledWith({
-      status: "reconnecting",
-      playerId: "player-1",
-    });
-    handlers.get("presence:leave")?.({
-      leftPresences: [{ playerId: "player-2" }],
-    });
-    expect(onPresenceLeave).toHaveBeenCalledWith("player-2");
+    expect(channel.track).toHaveBeenCalledWith({ status: "reconnecting" });
+    handlers.get("presence:leave")?.({});
+    expect(onPresenceLeave).toHaveBeenCalledOnce();
     expect(onInvalidate).not.toHaveBeenCalled();
   });
 });

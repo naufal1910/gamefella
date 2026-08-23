@@ -237,10 +237,6 @@ export type Database = {
         };
         Returns: boolean;
       };
-      room_reconcile_presence_leave: {
-        Args: { target_room_id: string; departed_player_id: string };
-        Returns: boolean;
-      };
       room_create: {
         Args: {
           p_display_name: string;
