@@ -199,11 +199,60 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["answers"]["Insert"]>;
         Relationships: [];
       };
+      room_command_receipts: {
+        Row: {
+          auth_user_id: string;
+          idempotency_key: string;
+          command_type: "room.create" | "room.join";
+          fingerprint: string;
+          room_id: string | null;
+          result: Json;
+          created_at: string;
+        };
+        Insert: {
+          auth_user_id: string;
+          idempotency_key: string;
+          command_type: "room.create" | "room.join";
+          fingerprint: string;
+          room_id?: string | null;
+          result: Json;
+          created_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["room_command_receipts"]["Insert"]
+        >;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
       room_sync: {
         Args: { target_room_id: string };
+        Returns: Json;
+      };
+      room_create: {
+        Args: {
+          p_display_name: string;
+          p_total_rounds?: number;
+          p_categories?: Json;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      room_join: {
+        Args: {
+          p_room_code: string;
+          p_display_name: string;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      room_start: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          p_idempotency_key: string;
+        };
         Returns: Json;
       };
     };

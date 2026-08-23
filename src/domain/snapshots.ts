@@ -1,3 +1,4 @@
+import { MAX_PLAYERS } from "./config.js";
 import { buildLeaderboard, type LeaderboardInput } from "./leaderboard.js";
 import { DomainError } from "./errors.js";
 import type {
@@ -57,6 +58,8 @@ interface SnapshotBase {
 export interface LobbySnapshot extends SnapshotBase {
   readonly state: "lobby";
   readonly players: readonly SnapshotPlayer[];
+  readonly playerCount: number;
+  readonly maxPlayers: typeof MAX_PLAYERS;
   readonly categories: readonly SnapshotCategory[];
 }
 
@@ -331,6 +334,8 @@ export const toSanitizedSnapshot = (
         room: header,
         state: "lobby",
         players,
+        playerCount: players.length,
+        maxPlayers: MAX_PLAYERS,
         categories: room.categories.map(categorySnapshot),
       };
     case "letter_selection": {

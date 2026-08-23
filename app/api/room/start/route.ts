@@ -1,0 +1,88 @@
+import { NextResponse } from "next/server";
+
+import type { StartGameCommand } from "@/src/domain/commands";
+import { clientSafeError } from "@/src/domain/errors";
+import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
+import {
+  executeRoomStart,
+  type RoomStartResponse,
+} from "@/src/features/room/commands";
+import { getAuthenticatedAnonymousActor } from "@/src/lib/supabase/actor";
+import { createServerSupabaseClient } from "@/src/lib/supabase/server";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const statusFor = (response: RoomStartResponse): number => {
+  if (response.ok) {
+    return 200;
+  }
+  switch (response.error.code) {
+    case "UNAUTHENTICATED":
+      return 401;
+    case "ROOM_NOT_FOUND":
+      return 404;
+    case "MIN_PLAYERS_REQUIRED":
+    case "NOT_HOST":
+    case "NOT_IMPLEMENTED":
+      return 409;
+    case "SERVICE_UNAVAILABLE":
+      return 503;
+    default:
+      return 400;
+  }
+};
+
+const invalidRequest = () =>
+  NextResponse.json(
+    { ok: false, error: clientSafeError("INVALID_COMMAND") },
+    { status: 400 },
+  );
+
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return invalidRequest();
+  }
+  if (
+    !isRecord(body) ||
+    typeof body.roomId !== "string" ||
+    typeof body.idempotencyKey !== "string" ||
+    typeof body.expectedVersion !== "number" ||
+    !Number.isInteger(body.expectedVersion) ||
+    body.expectedVersion < 0
+  ) {
+    return invalidRequest();
+  }
+
+  try {
+    const client = await createServerSupabaseClient();
+    const actor = await getAuthenticatedAnonymousActor(client);
+    if (actor === null) {
+      const response: RoomStartResponse = {
+        ok: false,
+        error: clientSafeError("UNAUTHENTICATED"),
+      };
+      return NextResponse.json(response, { status: 401 });
+    }
+    const command: StartGameCommand = {
+      type: "game.start",
+      actor,
+      idempotencyKey: asIdempotencyKey(body.idempotencyKey),
+      roomId: asRoomId(body.roomId),
+      currentRoundNumber: 0,
+      expectedVersion: body.expectedVersion,
+      payload: {},
+    };
+    const response = await executeRoomStart(client, command);
+    return NextResponse.json(response, { status: statusFor(response) });
+  } catch {
+    const response: RoomStartResponse = {
+      ok: false,
+      error: clientSafeError("SERVICE_UNAVAILABLE"),
+    };
+    return NextResponse.json(response, { status: 503 });
+  }
+}
