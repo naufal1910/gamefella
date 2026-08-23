@@ -3,8 +3,7 @@
 M2 adds the accessible launcher create/join flow and the Supabase room command
 boundary. The authoritative provider implementation is
 `supabase/migrations/0003_m2_rooms_lobby.sql`; the typed server adapters are in
-`src/features/room/commands.ts` and the HTTP routes are under
-`app/api/room/{create,join,start}`.
+`src/features/room/commands.ts` and the HTTP routes are under `app/api/room`.
 
 ## Command boundary
 
@@ -31,11 +30,14 @@ seam for M2: it checks membership, host, lobby state, version, and two-player
 minimum, then returns `NOT_IMPLEMENTED` without leaving the lobby. Letter/state
 transitions remain M3 work.
 
-Lobby snapshots expose only room header/configuration, ordered category summaries,
-player display summaries, explicit player count/capacity, host text marker, and
-connection status. Realtime uses Broadcast invalidation and Presence status only;
-refresh and invalidation call `room_sync`, whose PostgreSQL snapshot remains the
-source of truth.
+Lobby snapshots expose only room header/configuration, ordered category
+summaries, player display summaries, explicit player count/capacity, host text
+marker, and connection status. Authenticated members persist their own
+connection status through `/api/room/status`; Presence remains a transport
+signal and Broadcast remains an invalidation signal, never authoritative room
+state. Refresh restores the anonymous session for a stored room, while refresh
+and realtime invalidation use `/api/room/sync` to read the authoritative
+PostgreSQL `room_sync` snapshot without creating another membership.
 
 Run the complete local gate with `npm run check`. The M2-specific command and
 migration coverage is in `tests/room-lobby.test.ts`,

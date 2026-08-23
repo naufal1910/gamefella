@@ -44,6 +44,7 @@ describe("M2 room/lobby Supabase command boundary", () => {
       alter table realtime.messages enable row level security;
       create role anon;
       create role authenticated;
+      grant usage on schema realtime to authenticated;
       grant select, insert on realtime.messages to authenticated;
       create function auth.uid() returns uuid language sql stable as
         'select nullif(current_setting(''request.jwt.claim.sub'', true), '''')::uuid';
@@ -53,6 +54,7 @@ describe("M2 room/lobby Supabase command boundary", () => {
     await database.exec(migration("0001_m0_contract.sql"));
     await database.exec(migration("0002_m1_foundation.sql"));
     await database.exec(migration("0003_m2_rooms_lobby.sql"));
+    await database.exec(`grant select on public.players to authenticated`);
     for (let number = 1; number <= 10; number += 1) {
       await database.exec(
         `insert into auth.users (id) values ('${actorId(number)}')`,
@@ -271,7 +273,7 @@ describe("M2 room/lobby Supabase command boundary", () => {
     });
     expect(players.rows[1]?.grace_until).not.toBeNull();
     expect(
-      players.filter((player) => player.connection_status === "online"),
+      players.rows.filter((player) => player.connection_status === "online"),
     ).toHaveLength(7);
 
     await database.exec(setActor(10));
