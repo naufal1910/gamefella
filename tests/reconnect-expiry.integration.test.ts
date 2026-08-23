@@ -207,6 +207,40 @@ describe("reconnect, session loss, and temporary-room lifecycle", () => {
     expect(service.receiptRetainedForTest("host", "late-start")).toBe(false);
   });
 
+  it("sync lazily marks elapsed rooms and returns the expired snapshot", () => {
+    let now = new Date("2025-01-01T00:00:00.000Z");
+    const host = actor("host");
+    const service = new MvpGameService({
+      clock: () => new Date(now.getTime()),
+      roomCodeRandomIndex: () => 0,
+    });
+    const created = createRoom(service, host, "create");
+    now = new Date(now.getTime() + DAY_MS);
+
+    const synced = success(
+      service.execute({
+        type: "room.sync",
+        actor: host,
+        idempotencyKey: key("expired-sync"),
+        roomId: created.roomId,
+        currentRoundNumber: null,
+        expectedVersion: null,
+        payload: {},
+      }),
+    );
+
+    expect(synced.snapshot.state).toBe("expired");
+    expect(synced.snapshot.room.version).toBe(
+      created.snapshot.room.version + 1,
+    );
+    expect(service.getAuthoritativeRoomForTest(created.roomId)?.state).toBe(
+      "expired",
+    );
+    expect(service.lookupRoomByCode(created.snapshot.room.code)?.state).toBe(
+      "expired",
+    );
+  });
+
   it("moves expiry on meaningful room activity but not on a presence-only reconnect", () => {
     let now = new Date("2025-01-01T00:00:00.000Z");
     const host = actor("host");

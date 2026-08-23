@@ -271,10 +271,7 @@ export class MvpGameService {
       if (roomId === undefined) {
         return undefined;
       }
-      const room = this.rooms.get(roomId);
-      if (room === undefined) {
-        return undefined;
-      }
+      const room = this.loadRoom(roomId);
       return {
         roomId: room.id,
         code: room.code,
@@ -957,10 +954,7 @@ export class MvpGameService {
     readonly roomId: RoomId;
     readonly snapshot: SanitizedSnapshot;
   } {
-    const room = this.rooms.get(command.roomId);
-    if (room === undefined) {
-      throw new DomainError("ROOM_NOT_FOUND");
-    }
+    const room = this.loadRoom(command.roomId);
     this.assertAuthenticatedActor(command.actor);
     const player = this.findPlayer(room, command.actor.authUserId);
     if (player === undefined) {
@@ -1063,11 +1057,7 @@ export class MvpGameService {
     mutation: (room: Room) => T,
     at: Date = this.now(),
   ): T {
-    const existing = this.rooms.get(roomId);
-    if (existing === undefined) {
-      throw new DomainError("ROOM_NOT_FOUND");
-    }
-    const current = this.expireRoomIfDue(roomId, existing, at);
+    const current = this.loadRoom(roomId, at);
     if (current.state === "expired") {
       throw new DomainError("ROOM_EXPIRED");
     }
@@ -1075,6 +1065,14 @@ export class MvpGameService {
     const result = mutation(working);
     this.rooms.set(roomId, working);
     return result;
+  }
+
+  private loadRoom(roomId: RoomId, at: Date = this.now()): Room {
+    const room = this.rooms.get(roomId);
+    if (room === undefined) {
+      throw new DomainError("ROOM_NOT_FOUND");
+    }
+    return this.expireRoomIfDue(roomId, room, at);
   }
 
   private expireRoomIfDue(roomId: RoomId, room: Room, at: Date): Room {
