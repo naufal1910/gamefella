@@ -5,7 +5,7 @@ import { clientSafeError } from "@/src/domain/errors";
 import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
 import {
   executeRoomStart,
-  type RoomStartResponse,
+  type RoomMutationResponse,
 } from "@/src/features/room/commands";
 import { getAuthenticatedAnonymousActor } from "@/src/lib/supabase/actor";
 import { createServerSupabaseClient } from "@/src/lib/supabase/server";
@@ -13,7 +13,7 @@ import { createServerSupabaseClient } from "@/src/lib/supabase/server";
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const statusFor = (response: RoomStartResponse): number => {
+const statusFor = (response: RoomMutationResponse): number => {
   if (response.ok) {
     return 200;
   }
@@ -24,7 +24,13 @@ const statusFor = (response: RoomStartResponse): number => {
       return 404;
     case "MIN_PLAYERS_REQUIRED":
     case "NOT_HOST":
-    case "NOT_IMPLEMENTED":
+    case "ROOM_EXPIRED":
+    case "ROOM_CLOSED":
+    case "GAME_ALREADY_STARTED":
+    case "INVALID_STATE":
+    case "STALE_STATE":
+    case "CURRENT_ROUND_MISMATCH":
+    case "NO_ELIGIBLE_LETTER":
       return 409;
     case "SERVICE_UNAVAILABLE":
       return 503;
@@ -61,7 +67,7 @@ export async function POST(request: Request) {
     const client = await createServerSupabaseClient();
     const actor = await getAuthenticatedAnonymousActor(client);
     if (actor === null) {
-      const response: RoomStartResponse = {
+      const response: RoomMutationResponse = {
         ok: false,
         error: clientSafeError("UNAUTHENTICATED"),
       };
@@ -79,7 +85,7 @@ export async function POST(request: Request) {
     const response = await executeRoomStart(client, command);
     return NextResponse.json(response, { status: statusFor(response) });
   } catch {
-    const response: RoomStartResponse = {
+    const response: RoomMutationResponse = {
       ok: false,
       error: clientSafeError("SERVICE_UNAVAILABLE"),
     };
