@@ -296,10 +296,15 @@ export function Launcher() {
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {
-          setConnection("online");
-          void realtime.trackConnectionStatus("online");
-          void persistConnectionStatus(roomId, "online");
-          void realtime.publishInvalidation();
+          void realtime.trackConnectionStatus("online").then((tracked) => {
+            if (tracked === "ok") {
+              setConnection("online");
+              void persistConnectionStatus(roomId, "online");
+              void realtime.publishInvalidation();
+            } else {
+              setConnection("reconnecting");
+            }
+          });
         } else if (
           nextStatus === "CHANNEL_ERROR" ||
           nextStatus === "TIMED_OUT"
@@ -320,7 +325,6 @@ export function Launcher() {
     });
     realtimeRef.current = realtime;
     realtime.subscribe();
-    void realtime.trackConnectionStatus("online");
     return () => {
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
@@ -329,13 +333,7 @@ export function Launcher() {
       void persistConnectionStatus(roomId, "offline", true);
       void client.removeChannel(realtime.channel);
     };
-  }, [
-    activePlayerId,
-    activeRoomId,
-    client,
-    persistConnectionStatus,
-    syncRoom,
-  ]);
+  }, [activePlayerId, activeRoomId, client, persistConnectionStatus, syncRoom]);
 
   const enterFlow = async (nextFlow: Exclude<Flow, "launcher">) => {
     setFlow(nextFlow);

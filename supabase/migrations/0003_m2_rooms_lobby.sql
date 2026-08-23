@@ -291,10 +291,11 @@ begin
   player_id := gen_random_uuid();
   insert into public.players (
     id, room_id, auth_user_id, display_name, normalized_name, joined_order,
-    connection_status
+    connection_status, grace_until
   ) values (
     player_id, room_id, actor_id, display_name,
-    public.normalize_room_text(display_name), 0, 'online'
+    public.normalize_room_text(display_name), 0, 'reconnecting',
+    now() + interval '30 seconds'
   );
   update public.rooms
   set host_player_id = player_id
@@ -428,10 +429,10 @@ begin
   begin
     insert into public.players (
       id, room_id, auth_user_id, display_name, normalized_name, joined_order,
-      connection_status
+      connection_status, grace_until
     ) values (
       player_id, room_row.id, actor_id, display_name, normalized_name_value,
-      joined_order, 'online'
+      joined_order, 'reconnecting', now() + interval '30 seconds'
     );
   exception when unique_violation then
     if exists (

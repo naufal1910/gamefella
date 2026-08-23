@@ -247,6 +247,10 @@ describe("M2 room/lobby Supabase command boundary", () => {
       `select id from public.rooms limit 1`,
     );
     const roomId = roomQuery.rows[0]?.id;
+    await database.exec(`
+      update public.players set connection_status = 'online', grace_until = null
+      where room_id = '${roomId}'
+    `);
     await database.exec(setActor(2));
     const updated = await database.query<{ updated: boolean }>(`
       select public.room_set_connection_status(
@@ -267,8 +271,9 @@ describe("M2 room/lobby Supabase command boundary", () => {
       connection_status: "reconnecting",
     });
     expect(players.rows[1]?.grace_until).not.toBeNull();
-    expect(players.filter((player) => player.connection_status === "online"))
-      .toHaveLength(7);
+    expect(
+      players.filter((player) => player.connection_status === "online"),
+    ).toHaveLength(7);
 
     await database.exec(setActor(10));
     const denied = await database.query<{ updated: boolean }>(`
@@ -323,9 +328,11 @@ describe("M2 room/lobby Supabase command boundary", () => {
       where room_id = '${roomId}' order by joined_order
     `);
     expect(statuses.rows[0]?.connection_status).toBe("online");
-    expect(statuses.rows.slice(1).every(
-      (player) => player.connection_status === "reconnecting",
-    )).toBe(true);
+    expect(
+      statuses.rows
+        .slice(1)
+        .every((player) => player.connection_status === "reconnecting"),
+    ).toBe(true);
   });
 
   it("binds presence identity to the authenticated room membership", async () => {
@@ -338,7 +345,9 @@ describe("M2 room/lobby Supabase command boundary", () => {
       where room_id = '${roomId}' order by joined_order limit 2
     `);
     await database.exec(setActor(1));
-    await database.exec(`select set_config('realtime.topic', 'room:${roomId}', false)`);
+    await database.exec(
+      `select set_config('realtime.topic', 'room:${roomId}', false)`,
+    );
     await database.exec(`set role authenticated`);
     await expect(
       database.exec(`
