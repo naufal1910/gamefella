@@ -489,13 +489,6 @@ declare
   result jsonb;
   snapshot jsonb;
 begin
-  if public.is_room_member(target_room_id) then
-    update public.players
-    set connection_status = 'offline', grace_until = null
-    where room_id = target_room_id
-      and connection_status = 'online'
-      and last_seen_at <= now() - interval '30 seconds';
-  end if;
   result := public.room_sync_foundation(target_room_id);
   if result ->> 'kind' = 'snapshot'
      and result -> 'snapshot' ->> 'state' = 'lobby' then

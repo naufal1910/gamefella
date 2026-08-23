@@ -266,7 +266,7 @@ describe("M2 room/lobby Supabase command boundary", () => {
     expect(denied.rows[0]?.updated).toBe(false);
   });
 
-  it("projects stale authenticated heartbeats as offline", async () => {
+  it("does not infer disconnects from elapsed heartbeat time", async () => {
     const roomQuery = await database.query<{ id: string }>(
       `select id from public.rooms limit 1`,
     );
@@ -280,15 +280,15 @@ describe("M2 room/lobby Supabase command boundary", () => {
     await database.query<ResultRow>(
       `select public.room_sync('${roomId}') as result`,
     );
-    const departed = await database.query<{
+    const connected = await database.query<{
       connection_status: string;
       grace_until: string | null;
     }>(`
       select connection_status, grace_until from public.players
       where room_id = '${roomId}' and auth_user_id = '${actorId(3)}'
     `);
-    expect(departed.rows[0]).toMatchObject({
-      connection_status: "offline",
+    expect(connected.rows[0]).toMatchObject({
+      connection_status: "online",
       grace_until: null,
     });
   });

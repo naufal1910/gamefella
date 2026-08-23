@@ -283,22 +283,12 @@ export function Launcher() {
       return undefined;
     }
     const roomId = activeRoomId;
-    let departureSync: number | null = null;
-    const heartbeat = window.setInterval(() => {
-      void persistConnectionStatus(roomId, "online", true);
-    }, 10_000);
     const realtime = createRoomRealtimeHandle(client, roomId, {
       onInvalidate: () => {
         void syncRoom(roomId);
       },
       onPresenceLeave: () => {
         void syncRoom(roomId);
-        if (departureSync !== null) {
-          window.clearTimeout(departureSync);
-        }
-        departureSync = window.setTimeout(() => {
-          void syncRoom(roomId);
-        }, 31_000);
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {
@@ -316,7 +306,10 @@ export function Launcher() {
         } else if (nextStatus === "CLOSED") {
           setConnection("offline");
           void persistConnectionStatus(roomId, "offline");
-        } else if (nextStatus.startsWith("presence_")) {
+        } else if (
+          nextStatus === "presence_sync" ||
+          nextStatus === "presence_join"
+        ) {
           void syncRoom(roomId);
         }
       },
@@ -327,10 +320,6 @@ export function Launcher() {
     return () => {
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
-      }
-      window.clearInterval(heartbeat);
-      if (departureSync !== null) {
-        window.clearTimeout(departureSync);
       }
       void realtime.trackConnectionStatus("offline");
       void persistConnectionStatus(roomId, "offline", true);
