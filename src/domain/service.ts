@@ -688,6 +688,15 @@ export class MvpGameService {
       if (submission.status === "submitted") {
         throw new DomainError("SUBMISSION_LOCKED");
       }
+      if (
+        command.payload === null ||
+        typeof command.payload !== "object" ||
+        Array.isArray(command.payload.answers) ||
+        command.payload.answers === null ||
+        typeof command.payload.answers !== "object"
+      ) {
+        throw new DomainError("INVALID_COMMAND");
+      }
       const categoryById = new Map(
         room.categories.map((category) => [String(category.id), category]),
       );
@@ -1104,6 +1113,7 @@ export class MvpGameService {
       !COMMAND_TYPES.includes(command.type) ||
       typeof command.payload !== "object" ||
       command.payload === null ||
+      Array.isArray(command.payload) ||
       typeof command.idempotencyKey !== "string" ||
       command.idempotencyKey.trim().length === 0 ||
       command.idempotencyKey.length > 128

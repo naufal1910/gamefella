@@ -6,6 +6,7 @@ export const MAX_CATEGORIES = 8;
 export const DEFAULT_CATEGORIES = Object.freeze(["Buah", "Hewan", "Negara"]);
 export const MAX_PLAYERS = 8;
 export const MIN_PLAYERS_REQUIRED = 2;
+export const MAX_ANSWER_LENGTH = 80;
 
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;

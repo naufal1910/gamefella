@@ -6,6 +6,8 @@ import type {
   ReshuffleLetterCommand,
   RoomScopedCommandBase,
   StartGameCommand,
+  SubmitAnswerCommand,
+  UpdateDraftCommand,
 } from "../../domain/commands";
 import { validateCreateRoomPayload } from "../../domain/room-validation";
 import { normalizeRoomCode } from "../../domain/room-code";
@@ -209,3 +211,71 @@ export const executeLetterAccept = async (
     return unavailable();
   }
 };
+
+const isAnswerMap = (
+  value: unknown,
+): value is Readonly<Record<string, string>> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  return Object.entries(value).every(
+    ([categoryId, answer]) => isUuid(categoryId) && typeof answer === "string",
+  );
+};
+
+export const executeAnswerUpdateDraft = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: UpdateDraftCommand,
+): Promise<RoomMutationResponse> => {
+  if (
+    !scopedCommandIsValid(command, command.currentRoundNumber) ||
+    command.currentRoundNumber < 1 ||
+    command.expectedVersion === null ||
+    !isAnswerMap(command.payload?.answers)
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("answer_update_draft", {
+      target_room_id: String(command.roomId),
+      expected_version: command.expectedVersion,
+      expected_round_number: command.currentRoundNumber,
+      p_answers: command.payload.answers,
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(data, error, "answering");
+  } catch {
+    return unavailable();
+  }
+};
+
+/** Short feature name retained for callers that model the command as `answer.draft`. */
+export const executeAnswerDraft = executeAnswerUpdateDraft;
+
+export const executeAnswerSubmit = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: SubmitAnswerCommand,
+): Promise<RoomMutationResponse> => {
+  if (
+    !scopedCommandIsValid(command, command.currentRoundNumber) ||
+    command.currentRoundNumber < 1 ||
+    command.expectedVersion === null
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("answer_submit", {
+      target_room_id: String(command.roomId),
+      expected_version: command.expectedVersion,
+      expected_round_number: command.currentRoundNumber,
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(data, error, "answering");
+  } catch {
+    return unavailable();
+  }
+};
+
+export const executeSubmitAnswer = executeAnswerSubmit;

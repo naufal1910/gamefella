@@ -1,3 +1,4 @@
+import { MAX_ANSWER_LENGTH } from "./config";
 import { DomainError } from "./errors";
 
 const characterCount = (value: string): number => [...value].length;
@@ -37,7 +38,7 @@ export const validateCategoryName = (value: unknown): string => {
 };
 
 export const validateAnswerValue = (value: unknown): string => {
-  if (typeof value !== "string" || characterCount(value) > 80) {
+  if (typeof value !== "string" || characterCount(value) > MAX_ANSWER_LENGTH) {
     throw new DomainError("INVALID_ANSWER");
   }
   return value;
