@@ -11,9 +11,7 @@ const scanner = fileURLToPath(
 const fixtures: string[] = [];
 
 const createTrackedFixture = (contents: string): string => {
-  const directory = mkdtempSync(
-    join(process.cwd(), ".gamefella-secret-scan-"),
-  );
+  const directory = mkdtempSync(join(process.cwd(), ".gamefella-secret-scan-"));
   fixtures.push(directory);
   writeFileSync(join(directory, "client-config.js"), contents);
   execFileSync("git", ["init", "--quiet"], { cwd: directory });
@@ -45,9 +43,7 @@ describe("client-secret scanner", () => {
   });
 
   it("allows only the documented public Supabase browser boundary", () => {
-    const publishableValue = ["sb", "_publishable_", "A1".repeat(20)].join(
-      "",
-    );
+    const publishableValue = ["sb", "_publishable_", "A1".repeat(20)].join("");
     const directory = createTrackedFixture(
       [
         "NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co",
@@ -78,5 +74,19 @@ describe("client-secret scanner", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("client-config.js");
     expect(result.stderr).not.toContain(tokenValue);
+  });
+
+  it("does not mistake a bundled auth-token expression for a credential", () => {
+    const directory = createTrackedFixture(
+      "const options={authToken:(0,provider.resolveToken)(client)};\n",
+    );
+
+    const result = spawnSync(process.execPath, [scanner], {
+      cwd: directory,
+      encoding: "utf8",
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Client-secret scan passed");
   });
 });

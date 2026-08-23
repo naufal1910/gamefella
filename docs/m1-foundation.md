@@ -44,7 +44,7 @@ contract remain authoritative.
    ```
 
    `npm run check` runs formatting, strict typecheck, lint, all Vitest suites,
-   the source/test client-secret scan, a production build, and a scan of the
+   the tracked-file client-secret scan, a production build, and a scan of the
    built client files.
 
 ## Migrations and generated types

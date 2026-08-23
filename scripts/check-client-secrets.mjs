@@ -34,6 +34,7 @@ const credentialAssignment =
 
 const looksLikeSecretValue = (value) => {
   if (
+    !/^[A-Za-z0-9._~+/-]+$/.test(value) ||
     /^(?:env\(|process\.env\.|import\.meta\.env\.)/.test(value) ||
     /(?:replace|example|placeholder|changeme|your[-_])/i.test(value)
   ) {
