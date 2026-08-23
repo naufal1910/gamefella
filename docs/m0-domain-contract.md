@@ -52,9 +52,9 @@ map that seam to one PostgreSQL transaction/RPC with row locking and a version p
 Stable client-safe errors are defined in [`errors.ts`](../src/domain/errors.ts):
 `NOT_ROOM_MEMBER`, `NOT_HOST`, `INVALID_STATE`, `STALE_STATE`,
 `CURRENT_ROUND_MISMATCH`, `ROOM_EXPIRED`, `SUBMISSION_LOCKED`, and the remaining
-provider-free domain codes. A duplicate actor+idempotency key replays the original receipt;
-the same key with a different command returns `IDEMPOTENCY_KEY_REUSED`. A retryable empty
-letter pool returns `NO_ELIGIBLE_LETTER` without changing the room.
+provider-free domain codes. For mutations, a duplicate actor+idempotency key replays the
+original receipt; the same key with a different mutation returns `IDEMPOTENCY_KEY_REUSED`.
+A retryable empty letter pool returns `NO_ELIGIBLE_LETTER` without changing the room.
 
 ## Command envelope
 
@@ -71,8 +71,9 @@ The discriminated union [`MvpCommand`](../src/domain/commands.ts) requires:
 
 The server computes accepted letters, submitted status, normalized values, score, reveal
 index, host authorization, and leaderboard. No client score or role field is trusted.
-`room.sync` returns the latest authoritative snapshot; it does not infer state from browser
-history. Timeouts must sync before retrying.
+`room.sync` is not receipt-cached: even when its key is reused, it returns the latest
+authoritative snapshot and lazily persists elapsed expiry before projecting that snapshot.
+It does not infer state from browser history. Timeouts must sync before retrying.
 
 ## Letter pool
 
@@ -126,10 +127,11 @@ Raw user text is serialized as text fields only—never HTML/Markdown.
   until room expiry, so a late identity-preserving reconnect is still unambiguous.
 - `sessionLostPath()` returns `reattachByDisplayName: false` and the only next actions
   `room.create`/`room.join` when browser identity is unavailable.
-- Meaningful commands move `lastMeaningfulActivityAt` and the 24-hour `expiresAt`.
-  `cleanupExpiredRooms` first writes `expired`, rejects joins/mutations, then deletes only
-  after the one-hour buffer. It runs on a daily scheduler in production. Receipts are held
-  outside room deletion and remain replayable through expiry.
+- Meaningful commands move `lastMeaningfulActivityAt` and the 24-hour `expiresAt`. At or
+  after that deadline, the next room access or `cleanupExpiredRooms` persists `expired`;
+  joins/mutations then reject, while member sync returns the expired snapshot. Cleanup
+  deletes only after the one-hour buffer and runs on a daily scheduler in production.
+  Mutation receipts are held outside room deletion and remain replayable through expiry.
 
 ## Schema, RLS, and provider boundary
 
