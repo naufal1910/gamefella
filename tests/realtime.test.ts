@@ -45,6 +45,7 @@ describe("room realtime boundary", () => {
       config: {
         broadcast: { self: false },
         presence: { key: "room-1" },
+        private: true,
       },
     });
     expect(statuses).toEqual(["SUBSCRIBED"]);

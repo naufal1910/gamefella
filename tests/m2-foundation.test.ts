@@ -34,12 +34,22 @@ describe("M2 room/lobby Supabase command boundary", () => {
   beforeAll(async () => {
     await database.exec(`
       create schema auth;
+      create schema realtime;
       create table auth.users (id uuid primary key);
+      create table realtime.messages (
+        topic text not null,
+        extension text not null,
+        payload jsonb not null
+      );
+      alter table realtime.messages enable row level security;
       create role anon;
       create role authenticated;
       create role service_role;
+      grant select, insert on realtime.messages to authenticated;
       create function auth.uid() returns uuid language sql stable as
         'select nullif(current_setting(''request.jwt.claim.sub'', true), '''')::uuid';
+      create function realtime.topic() returns text language sql stable as
+        'select current_setting(''realtime.topic'', true)';
     `);
     await database.exec(migration("0001_m0_contract.sql"));
     await database.exec(migration("0002_m1_foundation.sql"));
@@ -316,5 +326,32 @@ describe("M2 room/lobby Supabase command boundary", () => {
     expect(statuses.rows.slice(1).every(
       (player) => player.connection_status === "reconnecting",
     )).toBe(true);
+  });
+
+  it("binds presence identity to the authenticated room membership", async () => {
+    const room = await database.query<{ id: string }>(
+      `select id from public.rooms limit 1`,
+    );
+    const roomId = room.rows[0]?.id;
+    const players = await database.query<{ id: string; auth_user_id: string }>(`
+      select id, auth_user_id from public.players
+      where room_id = '${roomId}' order by joined_order limit 2
+    `);
+    await database.exec(setActor(1));
+    await database.exec(`select set_config('realtime.topic', 'room:${roomId}', false)`);
+    await database.exec(`set role authenticated`);
+    await expect(
+      database.exec(`
+        insert into realtime.messages (topic, extension, payload)
+        values ('room:${roomId}', 'presence',
+          '{"playerId":"${players.rows[1]?.id}"}'::jsonb)
+      `),
+    ).rejects.toThrow();
+    await database.exec(`
+      insert into realtime.messages (topic, extension, payload)
+      values ('room:${roomId}', 'presence',
+        '{"playerId":"${players.rows[0]?.id}"}'::jsonb)
+    `);
+    await database.exec(`reset role`);
   });
 });

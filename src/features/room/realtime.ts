@@ -35,6 +35,7 @@ export const createRoomRealtimeHandle = (
       config: {
         broadcast: { self: false },
         presence: { key: roomId },
+        private: true,
       },
     })
     .on("broadcast", { event: "room.invalidate" }, () => {

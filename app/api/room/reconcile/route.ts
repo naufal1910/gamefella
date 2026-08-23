@@ -37,7 +37,9 @@ export async function POST(request: Request) {
     }
 
     const privileged = createPrivilegedSupabaseClient();
-    const channel = privileged.channel(`room:${roomId}`);
+    const channel = privileged.channel(`room:${roomId}`, {
+      config: { private: true },
+    });
     const activePlayerIds = await new Promise<string[]>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("presence timeout")), 5_000);
       channel.on("presence", { event: "sync" }, () => {

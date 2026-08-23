@@ -636,6 +636,36 @@ begin
 end;
 $$;
 
+create policy "room members receive lobby realtime"
+on realtime.messages
+for select
+to authenticated
+using (
+  extension in ('broadcast', 'presence')
+  and exists (
+    select 1 from public.players
+    where auth_user_id = auth.uid()
+      and room_id::text = substring(realtime.topic() from 6)
+  )
+);
+
+create policy "room members publish bound lobby realtime"
+on realtime.messages
+for insert
+to authenticated
+with check (
+  extension in ('broadcast', 'presence')
+  and exists (
+    select 1 from public.players
+    where auth_user_id = auth.uid()
+      and room_id::text = substring(realtime.topic() from 6)
+      and (
+        extension = 'broadcast'
+        or payload ->> 'playerId' = id::text
+      )
+  )
+);
+
 revoke all on function public.room_sync(uuid) from public, anon;
 revoke all on function public.room_sync_foundation(uuid) from public, anon, authenticated;
 revoke all on function public.room_create(text, integer, jsonb, text) from public, anon;
