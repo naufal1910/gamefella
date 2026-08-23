@@ -255,6 +255,7 @@ export function Launcher() {
   }, [client, requestRoomSync, status.kind]);
 
   const activeRoomId = lobby?.roomId ?? null;
+  const activePlayerId = lobby?.actorPlayerId ?? null;
 
   const persistConnectionStatus = useCallback(
     async (roomId: string, nextStatus: Connection, keepalive = false) => {
@@ -277,14 +278,35 @@ export function Launcher() {
     [syncRoom],
   );
 
+  const reconcilePresenceLeave = useCallback(
+    async (roomId: string, departedPlayerId: string) => {
+      try {
+        const response = await fetch("/api/room/status", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ roomId, departedPlayerId }),
+        });
+        if (response.ok) {
+          await syncRoom(roomId);
+        }
+      } catch {
+        setConnection("reconnecting");
+      }
+    },
+    [syncRoom],
+  );
+
   useEffect(() => {
-    if (client === null || activeRoomId === null) {
+    if (client === null || activeRoomId === null || activePlayerId === null) {
       return undefined;
     }
     const roomId = activeRoomId;
-    const realtime = createRoomRealtimeHandle(client, roomId, {
+    const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
       onInvalidate: () => {
         void syncRoom(roomId);
+      },
+      onPresenceLeave: (departedPlayerId) => {
+        void reconcilePresenceLeave(roomId, departedPlayerId);
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {
@@ -318,7 +340,14 @@ export function Launcher() {
       void persistConnectionStatus(roomId, "offline", true);
       void client.removeChannel(realtime.channel);
     };
-  }, [activeRoomId, client, persistConnectionStatus, syncRoom]);
+  }, [
+    activePlayerId,
+    activeRoomId,
+    client,
+    persistConnectionStatus,
+    reconcilePresenceLeave,
+    syncRoom,
+  ]);
 
   const enterFlow = async (nextFlow: Exclude<Flow, "launcher">) => {
     setFlow(nextFlow);

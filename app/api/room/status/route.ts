@@ -16,11 +16,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false }, { status: 400 });
   }
   const payload = body as Record<string, unknown>;
-  if (
-    typeof payload.roomId !== "string" ||
-    typeof payload.status !== "string" ||
-    !statuses.includes(payload.status as (typeof statuses)[number])
-  ) {
+  if (typeof payload.roomId !== "string") {
+    return NextResponse.json({ ok: false }, { status: 400 });
+  }
+  const isOwnStatus =
+    typeof payload.status === "string" &&
+    statuses.includes(payload.status as (typeof statuses)[number]);
+  const isReconciliation = typeof payload.departedPlayerId === "string";
+  if (isOwnStatus === isReconciliation) {
     return NextResponse.json({ ok: false }, { status: 400 });
   }
 
@@ -29,10 +32,15 @@ export async function POST(request: Request) {
     if ((await getAuthenticatedAnonymousActor(client)) === null) {
       return NextResponse.json({ ok: false }, { status: 401 });
     }
-    const { data, error } = await client.rpc("room_set_connection_status", {
-      target_room_id: payload.roomId.trim(),
-      next_status: payload.status as (typeof statuses)[number],
-    });
+    const { data, error } = isOwnStatus
+      ? await client.rpc("room_set_connection_status", {
+          target_room_id: payload.roomId.trim(),
+          next_status: payload.status as (typeof statuses)[number],
+        })
+      : await client.rpc("room_reconcile_presence_leave", {
+          target_room_id: payload.roomId.trim(),
+          departed_player_id: String(payload.departedPlayerId).trim(),
+        });
     if (error !== null || data !== true) {
       return NextResponse.json({ ok: false }, { status: 400 });
     }

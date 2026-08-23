@@ -612,16 +612,42 @@ begin
 end;
 $$;
 
+create or replace function public.room_reconcile_presence_leave(
+  target_room_id uuid,
+  departed_player_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null or target_room_id is null or departed_player_id is null
+     or not public.is_room_member(target_room_id) then
+    return false;
+  end if;
+
+  update public.players
+  set connection_status = 'reconnecting',
+      last_seen_at = now(),
+      grace_until = now() + interval '30 seconds'
+  where room_id = target_room_id and id = departed_player_id;
+  return found;
+end;
+$$;
+
 revoke all on function public.room_sync(uuid) from public, anon;
 revoke all on function public.room_sync_foundation(uuid) from public, anon, authenticated;
 revoke all on function public.room_create(text, integer, jsonb, text) from public, anon;
 revoke all on function public.room_join(text, text, text) from public, anon;
 revoke all on function public.room_start(uuid, bigint, text) from public, anon;
 revoke all on function public.room_set_connection_status(uuid, public.connection_status) from public, anon;
+revoke all on function public.room_reconcile_presence_leave(uuid, uuid) from public, anon;
 grant execute on function public.room_sync(uuid) to authenticated;
 grant execute on function public.room_create(text, integer, jsonb, text) to authenticated;
 grant execute on function public.room_join(text, text, text) to authenticated;
 grant execute on function public.room_start(uuid, bigint, text) to authenticated;
 grant execute on function public.room_set_connection_status(uuid, public.connection_status) to authenticated;
+grant execute on function public.room_reconcile_presence_leave(uuid, uuid) to authenticated;
 
 commit;

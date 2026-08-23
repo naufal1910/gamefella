@@ -265,4 +265,36 @@ describe("M2 room/lobby Supabase command boundary", () => {
     `);
     expect(denied.rows[0]?.updated).toBe(false);
   });
+
+  it("lets a room member reconcile an abrupt presence departure", async () => {
+    const roomQuery = await database.query<{ id: string }>(
+      `select id from public.rooms limit 1`,
+    );
+    const roomId = roomQuery.rows[0]?.id;
+    await database.exec(setActor(1));
+    const reconciled = await database.query<{ updated: boolean }>(`
+      select public.room_reconcile_presence_leave(
+        '${roomId}', (select id from public.players
+          where room_id = '${roomId}' and auth_user_id = '${actorId(3)}')
+      ) as updated
+    `);
+    expect(reconciled.rows[0]?.updated).toBe(true);
+    const departed = await database.query<{
+      connection_status: string;
+      grace_until: string | null;
+    }>(`
+      select connection_status, grace_until from public.players
+      where room_id = '${roomId}' and auth_user_id = '${actorId(3)}'
+    `);
+    expect(departed.rows[0]?.connection_status).toBe("reconnecting");
+    expect(departed.rows[0]?.grace_until).not.toBeNull();
+
+    await database.exec(setActor(10));
+    const denied = await database.query<{ updated: boolean }>(`
+      select public.room_reconcile_presence_leave(
+        '${roomId}', (select id from public.players where room_id = '${roomId}' limit 1)
+      ) as updated
+    `);
+    expect(denied.rows[0]?.updated).toBe(false);
+  });
 });
