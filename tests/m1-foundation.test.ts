@@ -121,11 +121,23 @@ describe("M1 Supabase foundation", () => {
       select constraint_name
       from information_schema.table_constraints
       where constraint_schema = 'public'
-        and constraint_name in ('submissions_round_room_fk', 'submissions_player_room_fk')
+        and constraint_name in (
+          'rooms_host_player_room_fk',
+          'submissions_round_room_fk',
+          'submissions_player_room_fk',
+          'answers_submission_room_fk',
+          'answers_category_room_fk'
+        )
     `);
     expect(
       relationships.rows.map(({ constraint_name }) => constraint_name).sort(),
-    ).toEqual(["submissions_player_room_fk", "submissions_round_room_fk"]);
+    ).toEqual([
+      "answers_category_room_fk",
+      "answers_submission_room_fk",
+      "rooms_host_player_room_fk",
+      "submissions_player_room_fk",
+      "submissions_round_room_fk",
+    ]);
 
     const privileges = await database.query<PrivilegeRow>(`
       select table_name,
@@ -208,6 +220,55 @@ describe("M1 Supabase foundation", () => {
       `select public.room_sync('${roomId}') as result`,
     );
     expect(nonMember.rows[0]?.result).toEqual({ kind: "not_found" });
+  });
+
+  it("rejects host and answer relationships across rooms", async () => {
+    const roomA = "10101010-1010-4010-8010-101010101010";
+    const roomB = "20202020-2020-4020-8020-202020202020";
+    const playerA = "30303030-3030-4030-8030-303030303030";
+    const playerB = "40404040-4040-4040-8040-404040404040";
+    const roundA = "50505050-5050-4050-8050-505050505050";
+    const submissionA = "60606060-6060-4060-8060-606060606060";
+    const categoryB = "70707070-7070-4070-8070-707070707070";
+
+    await database.exec(`
+      insert into auth.users (id) values
+        ('10101010-aaaa-4010-8010-101010101010'),
+        ('20202020-bbbb-4020-8020-202020202020');
+      insert into public.rooms (
+        id, code, game_type, total_rounds, pool_version, expires_at
+      ) values
+        ('${roomA}', 'CDEFGH', 'abc_five_basics', 1, 'abc-5-dasar-v1', now() + interval '1 hour'),
+        ('${roomB}', 'DEFGHJ', 'abc_five_basics', 1, 'abc-5-dasar-v1', now() + interval '1 hour');
+      insert into public.players (
+        id, room_id, auth_user_id, display_name, normalized_name, joined_order
+      ) values
+        ('${playerA}', '${roomA}', '10101010-aaaa-4010-8010-101010101010', 'A', 'a', 0),
+        ('${playerB}', '${roomB}', '20202020-bbbb-4020-8020-202020202020', 'B', 'b', 0);
+      insert into public.rounds (
+        id, room_id, round_number, status, candidate_letter
+      ) values ('${roundA}', '${roomA}', 1, 'letter_selection', 'A');
+      insert into public.submissions (id, room_id, round_id, player_id)
+      values ('${submissionA}', '${roomA}', '${roundA}', '${playerA}');
+      insert into public.categories (id, room_id, name, normalized_name, sort_order)
+      values ('${categoryB}', '${roomB}', 'Benda', 'benda', 0);
+    `);
+
+    await expect(
+      database.exec(
+        `update public.rooms set host_player_id = '${playerB}' where id = '${roomA}'`,
+      ),
+    ).rejects.toThrow();
+    await expect(
+      database.exec(`
+        insert into public.answers (
+          id, room_id, submission_id, category_id, raw_value, normalized_value
+        ) values (
+          '80808080-8080-4080-8080-808080808080', '${roomA}',
+          '${submissionA}', '${categoryB}', 'Apel', 'apel'
+        )
+      `),
+    ).rejects.toThrow();
   });
 
   it("resolves reveal categories by their ordered position", async () => {

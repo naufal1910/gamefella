@@ -13,8 +13,17 @@ alter table public.rounds
   add column if not exists created_at timestamptz not null default now(),
   add column if not exists updated_at timestamptz not null default now();
 alter table public.answers
+  add column if not exists room_id uuid,
   add column if not exists created_at timestamptz not null default now(),
   add column if not exists updated_at timestamptz not null default now();
+
+update public.answers a
+set room_id = s.room_id
+from public.submissions s
+where s.id = a.submission_id and a.room_id is null;
+
+alter table public.answers
+  alter column room_id set not null;
 
 -- Composite keys make the room relationship explicit when a submission points
 -- at both a room and a round/player. The single-column keys remain the public ids.
@@ -25,6 +34,13 @@ alter table public.categories
 alter table public.rounds
   add constraint rounds_room_id_id_key unique (room_id, id);
 alter table public.submissions
+  add constraint submissions_room_id_id_key unique (room_id, id);
+alter table public.rooms
+  add constraint rooms_host_player_room_fk
+    foreign key (id, host_player_id)
+    references public.players (room_id, id)
+    deferrable initially deferred;
+alter table public.submissions
   add constraint submissions_round_room_fk
     foreign key (room_id, round_id)
     references public.rounds (room_id, id)
@@ -32,6 +48,15 @@ alter table public.submissions
   add constraint submissions_player_room_fk
     foreign key (room_id, player_id)
     references public.players (room_id, id)
+    on delete cascade;
+alter table public.answers
+  add constraint answers_submission_room_fk
+    foreign key (room_id, submission_id)
+    references public.submissions (room_id, id)
+    on delete cascade,
+  add constraint answers_category_room_fk
+    foreign key (room_id, category_id)
+    references public.categories (room_id, id)
     on delete cascade;
 
 create index if not exists rooms_state_expiry_idx

@@ -176,6 +176,7 @@ export type Database = {
       answers: {
         Row: {
           id: string;
+          room_id: string;
           submission_id: string;
           category_id: string;
           raw_value: string;
@@ -186,6 +187,7 @@ export type Database = {
         };
         Insert: {
           id: string;
+          room_id: string;
           submission_id: string;
           category_id: string;
           raw_value: string;
