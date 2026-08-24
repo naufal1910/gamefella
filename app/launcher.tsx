@@ -11,10 +11,12 @@ import {
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_ROUNDS,
+  MAX_ANSWER_LENGTH,
   MAX_CATEGORIES,
   MIN_CATEGORIES,
 } from "@/src/domain/config";
 import { clientSafeError } from "@/src/domain/errors";
+import { characterCount, truncateCharacters } from "@/src/domain/text";
 import type {
   AnsweringSnapshot,
   LetterSelectionSnapshot,
@@ -86,6 +88,55 @@ const connectionLabel = (status: Connection): string => {
 const isLobby = (snapshot: SanitizedSnapshot): snapshot is LobbySnapshot =>
   snapshot.state === "lobby";
 
+type AnswerInputProps = {
+  readonly categoryId: string;
+  readonly categoryName: string;
+  readonly initialValue: string;
+  readonly onDirty: () => void;
+};
+
+function AnswerInput({
+  categoryId,
+  categoryName,
+  initialValue,
+  onDirty,
+}: AnswerInputProps) {
+  const [value, setValue] = useState(initialValue);
+
+  return (
+    <div>
+      <label
+        htmlFor={`answer-${categoryId}`}
+        className="block text-sm font-semibold text-slate-900"
+      >
+        {categoryName}
+      </label>
+      <input
+        id={`answer-${categoryId}`}
+        name={categoryId}
+        type="text"
+        value={value}
+        autoComplete="off"
+        onChange={(event) => {
+          setValue(
+            truncateCharacters(event.currentTarget.value, MAX_ANSWER_LENGTH),
+          );
+          onDirty();
+        }}
+        aria-describedby={`answer-help-${categoryId}`}
+        className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-100"
+      />
+      <p
+        id={`answer-help-${categoryId}`}
+        className="mt-1 text-xs text-slate-500"
+      >
+        Plain text; empty is allowed. {characterCount(value)}/
+        {MAX_ANSWER_LENGTH} characters.
+      </p>
+    </div>
+  );
+}
+
 export function Launcher() {
   const [status, setStatus] = useState<AnonymousSessionResult>(initialStatus);
   const [client, setClient] = useState<BrowserSupabaseClient | null>(null);
@@ -110,6 +161,10 @@ export function Launcher() {
   const startCommandRef = useRef<PendingCommandIdentity | null>(null);
   const reshuffleCommandRef = useRef<PendingCommandIdentity | null>(null);
   const acceptCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const draftCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const submitCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const answerFormRef = useRef<HTMLFormElement | null>(null);
+  const [draftDirty, setDraftDirty] = useState(false);
 
   useEffect(() => {
     if (client === null) {
@@ -336,6 +391,9 @@ export function Launcher() {
         "gamefella.playerId",
         String(response.actorPlayerId),
       );
+    }
+    if (response.snapshot.state !== "answering") {
+      setDraftDirty(false);
     }
     setFlow("launcher");
     setFormError(null);
@@ -580,6 +638,167 @@ export function Launcher() {
         acceptCommandRef.current = null;
       }
       applyMutation(parsed);
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const readDraftValues = (
+    snapshot: AnsweringSnapshot,
+  ): Readonly<Record<string, string>> => {
+    const form = answerFormRef.current;
+    const savedValues = new Map(
+      snapshot.ownSubmission.answers.map((answer) => [
+        String(answer.categoryId),
+        answer.rawValue,
+      ]),
+    );
+    return Object.fromEntries(
+      snapshot.categories.map((category) => {
+        const categoryId = String(category.id);
+        const control = form?.elements.namedItem(categoryId);
+        return [
+          categoryId,
+          control instanceof HTMLInputElement
+            ? control.value
+            : (savedValues.get(categoryId) ?? ""),
+        ];
+      }),
+    );
+  };
+
+  const saveDraft = async (
+    snapshot: AnsweringSnapshot,
+    roomId: string,
+    values: Readonly<Record<string, string>>,
+  ): Promise<RoomMutationResponse> => {
+    const answers = Object.fromEntries(
+      snapshot.categories.map((category) => [
+        String(category.id),
+        values[String(category.id)] ?? "",
+      ]),
+    );
+    const fingerprint = `${roomId}:draft:${snapshot.room.version}:${JSON.stringify(answers)}`;
+    const identity = commandIdentityFor(
+      draftCommandRef.current,
+      fingerprint,
+      randomKey,
+    );
+    draftCommandRef.current = identity;
+    try {
+      const response = await fetch("/api/room/draft", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId,
+          currentRoundNumber: snapshot.currentRound.roundNumber,
+          expectedVersion: snapshot.room.version,
+          answers,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const parsed = parseRoomMutationResponse(
+        await response.json(),
+        null,
+        "answering",
+      );
+      if (isDefinitiveMutationResponse(parsed)) {
+        draftCommandRef.current = null;
+      }
+      if (parsed.ok) {
+        setDraftDirty(false);
+        applyMutation(parsed);
+      } else {
+        setFormError(parsed.error.message);
+      }
+      return parsed;
+    } catch {
+      const parsed: RoomMutationResponse = {
+        ok: false,
+        error: clientSafeError("SERVICE_UNAVAILABLE"),
+      };
+      setFormError(parsed.error.message);
+      return parsed;
+    }
+  };
+
+  const saveCurrentDraft = async () => {
+    const answering = currentAnswering;
+    if (
+      answering === null ||
+      answering.snapshot.ownSubmission.status === "submitted"
+    ) {
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    try {
+      await saveDraft(
+        answering.snapshot,
+        answering.roomId,
+        readDraftValues(answering.snapshot),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitFinal = async () => {
+    const answering = currentAnswering;
+    if (
+      answering === null ||
+      answering.snapshot.ownSubmission.status === "submitted"
+    ) {
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    try {
+      let snapshot = answering.snapshot;
+      if (draftDirty) {
+        const saved = await saveDraft(
+          answering.snapshot,
+          answering.roomId,
+          readDraftValues(answering.snapshot),
+        );
+        if (!saved.ok || saved.snapshot.state !== "answering") {
+          return;
+        }
+        snapshot = saved.snapshot;
+      }
+      const fingerprint = `${answering.roomId}:submit:${snapshot.room.version}`;
+      const identity = commandIdentityFor(
+        submitCommandRef.current,
+        fingerprint,
+        randomKey,
+      );
+      submitCommandRef.current = identity;
+      const response = await fetch("/api/room/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId: answering.roomId,
+          currentRoundNumber: snapshot.currentRound.roundNumber,
+          expectedVersion: snapshot.room.version,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const parsed = parseRoomMutationResponse(
+        await response.json(),
+        null,
+        "answering",
+      );
+      if (isDefinitiveMutationResponse(parsed)) {
+        submitCommandRef.current = null;
+      }
+      if (parsed.ok) {
+        setDraftDirty(false);
+        applyMutation(parsed);
+      } else {
+        setFormError(parsed.error.message);
+      }
     } catch {
       setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
     } finally {
@@ -877,11 +1096,113 @@ export function Launcher() {
           >
             {snapshot.currentRound.acceptedLetter}
           </p>
-          <p className="mt-4 text-sm text-slate-700">
-            Answer entry will appear here. Your submission is currently{" "}
-            {snapshot.ownSubmission.status}.
+          <p className="mt-4 text-sm leading-6 text-slate-700">
+            Your answers are private until reveal. Drafts are saved to the
+            server only when you choose Save draft or Submit final.
           </p>
         </div>
+
+        <form
+          key={`${currentAnswering.roomId}:${snapshot.currentRound.roundNumber}:${snapshot.ownSubmission.status}`}
+          ref={answerFormRef}
+          className="mt-6 space-y-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitFinal();
+          }}
+        >
+          <fieldset
+            disabled={busy || snapshot.ownSubmission.status === "submitted"}
+            className="space-y-4"
+          >
+            <legend className="text-lg font-semibold text-slate-900">
+              Your answers
+            </legend>
+            {snapshot.categories.map((category) => {
+              const categoryId = String(category.id);
+              const value =
+                snapshot.ownSubmission.answers.find(
+                  (answer) => String(answer.categoryId) === categoryId,
+                )?.rawValue ?? "";
+              return (
+                <AnswerInput
+                  key={categoryId}
+                  categoryId={categoryId}
+                  categoryName={category.name}
+                  initialValue={value}
+                  onDirty={() => {
+                    setDraftDirty(true);
+                  }}
+                />
+              );
+            })}
+          </fieldset>
+
+          <div
+            className="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700"
+            aria-live="polite"
+          >
+            {snapshot.ownSubmission.status === "submitted"
+              ? "Submitted and locked. Refresh will preserve this status."
+              : draftDirty
+                ? "You have unsaved draft changes."
+                : "Draft saved. You can keep editing until final submit."}
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => void saveCurrentDraft()}
+              disabled={
+                busy ||
+                snapshot.ownSubmission.status === "submitted" ||
+                !draftDirty
+              }
+              className="rounded-lg border border-indigo-300 bg-white px-5 py-3 font-semibold text-indigo-800 transition hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {busy ? "Saving…" : "Save draft"}
+            </button>
+            <button
+              type="submit"
+              disabled={busy || snapshot.ownSubmission.status === "submitted"}
+              className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white transition hover:bg-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {snapshot.ownSubmission.status === "submitted"
+                ? "Submitted and locked"
+                : busy
+                  ? "Submitting…"
+                  : "Submit final"}
+            </button>
+          </div>
+        </form>
+
+        <div className="mt-6 rounded-xl bg-slate-50 p-4">
+          <h2 className="font-semibold text-slate-900">Player status</h2>
+          <ul
+            className="mt-3 grid gap-2 sm:grid-cols-2"
+            aria-label="Player submission status"
+          >
+            {snapshot.players.map((player) => (
+              <li
+                key={String(player.id)}
+                className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm"
+              >
+                <span className="min-w-0 truncate text-slate-900">
+                  {player.displayName}
+                  {player.isHost && (
+                    <span className="ml-2 font-semibold text-indigo-700">
+                      · Game Master
+                    </span>
+                  )}
+                </span>
+                <span className="shrink-0 text-xs text-slate-500">
+                  {player.hasSubmitted ? "Submitted" : "Draft"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           <p className="text-sm text-slate-600">
             {snapshot.players.filter((player) => player.hasSubmitted).length}/

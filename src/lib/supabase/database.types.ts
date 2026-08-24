@@ -216,7 +216,9 @@ export type Database = {
             | "room.join"
             | "game.start"
             | "letter.reshuffle"
-            | "letter.accept";
+            | "letter.accept"
+            | "answer.update_draft"
+            | "answer.submit";
           fingerprint: string;
           room_id: string | null;
           result: Json;
@@ -230,7 +232,9 @@ export type Database = {
             | "room.join"
             | "game.start"
             | "letter.reshuffle"
-            | "letter.accept";
+            | "letter.accept"
+            | "answer.update_draft"
+            | "answer.submit";
           fingerprint: string;
           room_id?: string | null;
           result: Json;
@@ -297,6 +301,25 @@ export type Database = {
           expected_candidate_letter: string;
           p_idempotency_key: string;
           expected_round_number?: number;
+        };
+        Returns: Json;
+      };
+      answer_update_draft: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          expected_round_number: number;
+          p_answers: Json;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      answer_submit: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          expected_round_number: number;
+          p_idempotency_key: string;
         };
         Returns: Json;
       };
