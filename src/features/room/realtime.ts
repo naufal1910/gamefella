@@ -4,8 +4,13 @@ import type { Database } from "../../lib/supabase/database.types";
 
 export type RoomConnectionStatus = "online" | "reconnecting" | "offline";
 
+export interface RoomInvalidation {
+  /** Null means the sender did not have a trusted snapshot version. */
+  readonly version: number | null;
+}
+
 export interface RoomRealtimeCallbacks {
-  readonly onInvalidate: () => void;
+  readonly onInvalidate: (event: RoomInvalidation) => void;
   readonly onStatusChange: (status: string) => void;
   readonly onPresenceLeave: () => void;
 }
@@ -13,7 +18,7 @@ export interface RoomRealtimeCallbacks {
 export interface RoomRealtimeHandle {
   readonly channel: RealtimeChannel;
   readonly subscribe: () => RealtimeChannel;
-  readonly publishInvalidation: () => Promise<"ok" | "error">;
+  readonly publishInvalidation: (version?: number) => Promise<"ok" | "error">;
   readonly trackConnectionStatus: (
     status: RoomConnectionStatus,
   ) => Promise<"ok" | "error">;
@@ -38,8 +43,23 @@ export const createRoomRealtimeHandle = (
         private: true,
       },
     })
-    .on("broadcast", { event: "room.invalidate" }, () => {
-      callbacks.onInvalidate();
+    .on("broadcast", { event: "room.invalidate" }, (payload) => {
+      const value =
+        typeof payload === "object" && payload !== null
+          ? (payload as { readonly payload?: unknown }).payload
+          : null;
+      const version =
+        typeof value === "object" && value !== null
+          ? (value as { readonly version?: unknown }).version
+          : undefined;
+      callbacks.onInvalidate({
+        version:
+          typeof version === "number" &&
+          Number.isInteger(version) &&
+          version >= 0
+            ? version
+            : null,
+      });
     })
     .on("presence", { event: "sync" }, () => {
       callbacks.onStatusChange("presence_sync");
@@ -58,17 +78,32 @@ export const createRoomRealtimeHandle = (
       channel.subscribe((status) => {
         callbacks.onStatusChange(status);
       }),
-    publishInvalidation: async () => {
-      const result = await channel.send({
-        type: "broadcast",
-        event: "room.invalidate",
-        payload: {},
-      });
-      return result === "ok" ? "ok" : "error";
+    publishInvalidation: async (version?: number) => {
+      const payload =
+        version === undefined
+          ? {}
+          : {
+              version:
+                Number.isInteger(version) && version >= 0 ? version : null,
+            };
+      try {
+        const result = await channel.send({
+          type: "broadcast",
+          event: "room.invalidate",
+          payload,
+        });
+        return result === "ok" ? "ok" : "error";
+      } catch {
+        return "error";
+      }
     },
     trackConnectionStatus: async (status) => {
-      const result = await channel.track({ status, playerId });
-      return result === "ok" ? "ok" : "error";
+      try {
+        const result = await channel.track({ status, playerId });
+        return result === "ok" ? "ok" : "error";
+      } catch {
+        return "error";
+      }
     },
   };
 };

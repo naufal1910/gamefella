@@ -18,6 +18,7 @@ import {
 } from "./commands.js";
 import {
   MAX_PLAYERS,
+  MINUTE_MS,
   MIN_PLAYERS_REQUIRED,
   resolveOperationalConfig,
   type OperationalConfig,
@@ -86,6 +87,11 @@ interface StoredReceipt {
   readonly receipt: CommandReceipt;
   readonly fingerprint: string;
   readonly snapshot: SanitizedSnapshot;
+}
+
+interface RateLimitBucket {
+  windowStartedAt: number;
+  attempts: number;
 }
 
 export interface CommandSuccess {
@@ -202,6 +208,12 @@ export class MvpGameService {
   private readonly roomIdsByCode = new Map<string, RoomId>();
   /** Receipts intentionally live outside room rows and survive expiry/deletion. */
   private readonly receipts = new Map<string, StoredReceipt>();
+  /**
+   * The in-memory service is the executable domain fixture. Production uses the
+   * equivalent bounded SQL bucket in the M6 migration; retries are checked
+   * against receipts before a bucket is charged.
+   */
+  private readonly rateLimitBuckets = new Map<string, RateLimitBucket>();
 
   constructor(options: ServiceOptions = {}) {
     this.config = resolveOperationalConfig(options.config);
@@ -231,7 +243,21 @@ export class MvpGameService {
         return this.successFromReceipt(previous, true);
       }
 
+      const rateLimit = this.rateLimitFor(command);
+      const rateLimitCharged =
+        rateLimit === null
+          ? false
+          : this.takeRateLimit(rateLimit.key, rateLimit.limit, this.now());
+      if (rateLimit !== null && !rateLimitCharged) {
+        throw new DomainError("RATE_LIMITED");
+      }
+
       const result = this.dispatch(command);
+      // Failed joins are intentionally counted, while a successful membership
+      // creation does not consume the repeated-failure budget.
+      if (command.type === "room.join" && rateLimit !== null) {
+        this.releaseRateLimit(rateLimit.key, this.now());
+      }
       const receipt: CommandReceipt = {
         actorAuthUserId: command.actor.authUserId,
         idempotencyKey: command.idempotencyKey,
@@ -386,6 +412,71 @@ export class MvpGameService {
     } catch (error) {
       return { ok: false, error: toClientSafeError(error) };
     }
+  }
+
+  private rateLimitFor(
+    command: MvpCommand,
+  ): { readonly key: string; readonly limit: number } | null {
+    const actor = command.actor.authUserId;
+    switch (command.type) {
+      case "room.create":
+        return {
+          key: `${actor}\u0000room.create`,
+          limit: this.config.rateLimits.roomCreatesPerActorPerMinute,
+        };
+      case "room.join":
+        return {
+          key: `${actor}\u0000room.join`,
+          limit: this.config.rateLimits.joinAttemptsPerActorPerMinute,
+        };
+      case "game.start":
+      case "letter.reshuffle":
+      case "letter.accept":
+      case "answer.update_draft":
+      case "answer.submit":
+      case "round.reveal":
+      case "reveal.next_category":
+      case "round.next":
+        return {
+          key: `${actor}\u0000game`,
+          limit: this.config.rateLimits.gameCommandsPerActorPerMinute,
+        };
+      case "session.reconnect":
+      case "room.sync":
+        return null;
+    }
+  }
+
+  private takeRateLimit(key: string, limit: number, at: Date): boolean {
+    const timestamp = at.getTime();
+    for (const [bucketKey, bucket] of this.rateLimitBuckets) {
+      if (timestamp - bucket.windowStartedAt >= MINUTE_MS) {
+        this.rateLimitBuckets.delete(bucketKey);
+      }
+    }
+    const current = this.rateLimitBuckets.get(key);
+    const bucket =
+      current === undefined || timestamp - current.windowStartedAt >= MINUTE_MS
+        ? { windowStartedAt: timestamp, attempts: 0 }
+        : current;
+    if (bucket.attempts >= limit) {
+      this.rateLimitBuckets.set(key, bucket);
+      return false;
+    }
+    bucket.attempts += 1;
+    this.rateLimitBuckets.set(key, bucket);
+    return true;
+  }
+
+  private releaseRateLimit(key: string, at: Date): void {
+    const bucket = this.rateLimitBuckets.get(key);
+    if (
+      bucket === undefined ||
+      at.getTime() - bucket.windowStartedAt >= MINUTE_MS
+    ) {
+      return;
+    }
+    bucket.attempts = Math.max(0, bucket.attempts - 1);
   }
 
   private dispatch(command: MvpCommand): {

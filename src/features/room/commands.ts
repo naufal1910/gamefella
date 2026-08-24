@@ -5,6 +5,7 @@ import type {
   CreateRoomCommand,
   JoinRoomCommand,
   NextRoundCommand,
+  ReconnectSessionCommand,
   ReshuffleLetterCommand,
   RevealRoundCommand,
   RoomScopedCommandBase,
@@ -37,6 +38,17 @@ const unavailable = (): RoomMutationResponse => ({
   ok: false,
   error: clientSafeError("SERVICE_UNAVAILABLE"),
 });
+
+const ALL_SNAPSHOT_STATES = [
+  "lobby",
+  "letter_selection",
+  "answering",
+  "reveal",
+  "round_result",
+  "final_result",
+  "closed",
+  "expired",
+] as const;
 
 const actorIsValid = (command: {
   readonly actor?: {
@@ -90,6 +102,31 @@ export const executeRoomCreate = async (
       p_idempotency_key: String(command.idempotencyKey),
     });
     return parseRoomMutationResponse(data, error, "lobby");
+  } catch {
+    return unavailable();
+  }
+};
+
+export const executeReconnectSession = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: ReconnectSessionCommand,
+): Promise<RoomMutationResponse> => {
+  if (
+    !actorIsValid(command) ||
+    !isUuid(String(command.roomId)) ||
+    (command.currentRoundNumber !== null &&
+      (!Number.isInteger(command.currentRoundNumber) ||
+        command.currentRoundNumber < 0))
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("room_reconnect", {
+      target_room_id: String(command.roomId),
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(data, error, ALL_SNAPSHOT_STATES);
   } catch {
     return unavailable();
   }

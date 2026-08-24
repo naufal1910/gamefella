@@ -40,6 +40,11 @@ import {
   parseRoomSyncResponse,
   type RoomSyncResponse,
 } from "@/src/features/room/sync";
+import { requestRoomMutation } from "@/src/features/room/request";
+import {
+  invalidationHasVersionGap,
+  invalidationNeedsResync,
+} from "@/src/features/room/version";
 import {
   createBrowserSupabaseClient,
   type BrowserSupabaseClient,
@@ -56,6 +61,16 @@ import {
 } from "@/src/features/room/realtime";
 
 const initialStatus: AnonymousSessionResult = { kind: "idle" };
+const ALL_SNAPSHOT_STATES = [
+  "lobby",
+  "letter_selection",
+  "answering",
+  "reveal",
+  "round_result",
+  "final_result",
+  "closed",
+  "expired",
+] as const;
 type Flow = "launcher" | "create" | "join";
 type Connection = "online" | "reconnecting" | "offline";
 
@@ -109,18 +124,16 @@ const isFinalResult = (
 type AnswerInputProps = {
   readonly categoryId: string;
   readonly categoryName: string;
-  readonly initialValue: string;
-  readonly onDirty: () => void;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
 };
 
 function AnswerInput({
   categoryId,
   categoryName,
-  initialValue,
-  onDirty,
+  value,
+  onChange,
 }: AnswerInputProps) {
-  const [value, setValue] = useState(initialValue);
-
   return (
     <div>
       <label
@@ -136,10 +149,9 @@ function AnswerInput({
         value={value}
         autoComplete="off"
         onChange={(event) => {
-          setValue(
+          onChange(
             truncateCharacters(event.currentTarget.value, MAX_ANSWER_LENGTH),
           );
-          onDirty();
         }}
         aria-describedby={`answer-help-${categoryId}`}
         className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-100"
@@ -172,6 +184,11 @@ export function Launcher() {
   const [busy, setBusy] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const realtimeRef = useRef<RoomRealtimeHandle | null>(null);
+  const latestVersionRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef<{
+    readonly roomId: string;
+    readonly promise: Promise<RoomSyncResponse | null>;
+  } | null>(null);
   const restoredRef = useRef(false);
   const restoreStartedRef = useRef(false);
   const createCommandRef = useRef<PendingCommandIdentity | null>(null);
@@ -186,6 +203,7 @@ export function Launcher() {
   const nextRoundCommandRef = useRef<PendingCommandIdentity | null>(null);
   const answerFormRef = useRef<HTMLFormElement | null>(null);
   const [draftDirty, setDraftDirty] = useState(false);
+  const [localAnswers, setLocalAnswers] = useState<Record<string, string>>({});
   const [revealConfirmOpen, setRevealConfirmOpen] = useState(false);
 
   useEffect(() => {
@@ -232,9 +250,6 @@ export function Launcher() {
 
   const requestRoomSync = useCallback(
     async (roomId: string): Promise<RoomSyncResponse | null> => {
-      if (client === null) {
-        return null;
-      }
       try {
         const response = await fetch("/api/room/sync", {
           method: "POST",
@@ -254,34 +269,130 @@ export function Launcher() {
         };
       }
     },
-    [client],
+    [],
+  );
+
+  const acceptAuthoritativeSnapshot = useCallback(
+    (roomId: string, parsed: RoomSyncResponse): boolean => {
+      if (!parsed.ok || parsed.kind !== "snapshot") {
+        return false;
+      }
+      const incomingVersion = parsed.snapshot.room.version;
+      const currentVersion = latestVersionRef.current;
+      if (currentVersion !== null && incomingVersion < currentVersion) {
+        return false;
+      }
+      latestVersionRef.current = incomingVersion;
+      setLobby((current) => {
+        if (
+          current !== null &&
+          current.roomId === roomId &&
+          parsed.snapshot.room.version < current.snapshot.room.version
+        ) {
+          return current;
+        }
+        const actorPlayerId =
+          parsed.actorPlayerId === undefined
+            ? current?.roomId === roomId
+              ? (current.actorPlayerId ?? null)
+              : null
+            : parsed.actorPlayerId === null
+              ? null
+              : String(parsed.actorPlayerId);
+        return { roomId, actorPlayerId, snapshot: parsed.snapshot };
+      });
+      if (parsed.actorPlayerId !== undefined && parsed.actorPlayerId !== null) {
+        sessionStorage.setItem(
+          "gamefella.playerId",
+          String(parsed.actorPlayerId),
+        );
+      }
+      return true;
+    },
+    [],
   );
 
   const syncRoom = useCallback(
     async (roomId: string): Promise<RoomSyncResponse | null> => {
-      const parsed = await requestRoomSync(roomId);
-      if (parsed === null) {
+      const existing = syncInFlightRef.current;
+      if (existing?.roomId === roomId) {
+        return existing.promise;
+      }
+      const promise = (async (): Promise<RoomSyncResponse | null> => {
+        if (status.kind !== "ready") {
+          const restoredClient = await getSessionClient();
+          if (restoredClient === null) {
+            const lost: RoomSyncResponse = {
+              ok: false,
+              error: clientSafeError("SESSION_LOST"),
+            };
+            setConnection("reconnecting");
+            setFormError(lost.error.message);
+            return lost;
+          }
+        }
+        const parsed = await requestRoomSync(roomId);
+        if (parsed === null) {
+          return null;
+        }
+        if (parsed.ok && parsed.kind === "snapshot") {
+          if (acceptAuthoritativeSnapshot(roomId, parsed)) {
+            setConnection("online");
+          }
+        } else if (parsed.ok && parsed.kind === "not_found") {
+          sessionStorage.removeItem("gamefella.roomId");
+          sessionStorage.removeItem("gamefella.playerId");
+          setLobby(null);
+          latestVersionRef.current = null;
+          setFormError("That room is no longer available to this session.");
+        } else {
+          setConnection("reconnecting");
+          setFormError(responseMessage(parsed));
+        }
+        return parsed;
+      })();
+      syncInFlightRef.current = { roomId, promise };
+      try {
+        return await promise;
+      } finally {
+        if (syncInFlightRef.current?.promise === promise) {
+          syncInFlightRef.current = null;
+        }
+      }
+    },
+    [
+      acceptAuthoritativeSnapshot,
+      getSessionClient,
+      requestRoomSync,
+      status.kind,
+    ],
+  );
+
+  const requestRoomReconnect = useCallback(
+    async (roomId: string): Promise<RoomMutationResponse | null> => {
+      if (client === null) {
         return null;
       }
-      if (parsed.ok && parsed.kind === "snapshot") {
-        setLobby((current) => ({
+      try {
+        const result = await requestRoomMutation({
+          url: "/api/room/reconnect",
           roomId,
-          actorPlayerId: current?.actorPlayerId ?? null,
-          snapshot: parsed.snapshot,
-        }));
-        setConnection("online");
-      } else if (parsed.ok && parsed.kind === "not_found") {
-        sessionStorage.removeItem("gamefella.roomId");
-        sessionStorage.removeItem("gamefella.playerId");
-        setLobby(null);
-        setFormError("That room is no longer available to this session.");
-      } else {
-        setConnection("reconnecting");
-        setFormError(responseMessage(parsed));
+          resync: syncRoom,
+          body: { roomId, idempotencyKey: randomKey() },
+        });
+        return parseRoomMutationResponse(
+          result.data,
+          null,
+          ALL_SNAPSHOT_STATES,
+        );
+      } catch {
+        return {
+          ok: false,
+          error: clientSafeError("SERVICE_UNAVAILABLE"),
+        };
       }
-      return parsed;
     },
-    [requestRoomSync],
+    [client, syncRoom],
   );
 
   useEffect(() => {
@@ -290,28 +401,11 @@ export function Launcher() {
     }
     restoredRef.current = true;
     const roomId = sessionStorage.getItem("gamefella.roomId");
-    const playerId = sessionStorage.getItem("gamefella.playerId");
     if (roomId === null) {
       return;
     }
-    void requestRoomSync(roomId).then((response) => {
-      if (response?.ok && response.kind === "snapshot") {
-        setLobby((current) =>
-          current === null
-            ? { roomId, actorPlayerId: playerId, snapshot: response.snapshot }
-            : { ...current, actorPlayerId: current.actorPlayerId ?? playerId },
-        );
-        setConnection("online");
-      } else if (response?.ok && response.kind === "not_found") {
-        sessionStorage.removeItem("gamefella.roomId");
-        sessionStorage.removeItem("gamefella.playerId");
-        setFormError("That room is no longer available to this session.");
-      } else if (response !== null) {
-        setConnection("reconnecting");
-        setFormError(responseMessage(response));
-      }
-    });
-  }, [client, requestRoomSync, status.kind]);
+    void requestRoomReconnect(roomId).then(() => syncRoom(roomId));
+  }, [client, requestRoomReconnect, status.kind, syncRoom]);
 
   const activeRoomId = lobby?.roomId ?? null;
   const activePlayerId = lobby?.actorPlayerId ?? null;
@@ -343,7 +437,14 @@ export function Launcher() {
     }
     const roomId = activeRoomId;
     const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
-      onInvalidate: () => {
+      onInvalidate: (event) => {
+        const currentVersion = latestVersionRef.current;
+        if (!invalidationNeedsResync(currentVersion, event.version)) {
+          return;
+        }
+        if (invalidationHasVersionGap(currentVersion, event.version)) {
+          setConnection("reconnecting");
+        }
         void syncRoom(roomId);
       },
       onPresenceLeave: () => {
@@ -354,8 +455,11 @@ export function Launcher() {
           void realtime.trackConnectionStatus("online").then((tracked) => {
             if (tracked === "ok") {
               setConnection("online");
+              void requestRoomReconnect(roomId).then(() => syncRoom(roomId));
               void persistConnectionStatus(roomId, "online");
-              void realtime.publishInvalidation();
+              void realtime.publishInvalidation(
+                latestVersionRef.current ?? undefined,
+              );
             } else {
               setConnection("reconnecting");
             }
@@ -388,7 +492,36 @@ export function Launcher() {
       void persistConnectionStatus(roomId, "offline", true);
       void client.removeChannel(realtime.channel);
     };
-  }, [activePlayerId, activeRoomId, client, persistConnectionStatus, syncRoom]);
+  }, [
+    activePlayerId,
+    activeRoomId,
+    client,
+    persistConnectionStatus,
+    requestRoomReconnect,
+    syncRoom,
+  ]);
+
+  useEffect(() => {
+    if (activeRoomId === null) {
+      return undefined;
+    }
+    const roomId = activeRoomId;
+    const handleOffline = () => {
+      setConnection("reconnecting");
+      void realtimeRef.current?.trackConnectionStatus("reconnecting");
+      void persistConnectionStatus(roomId, "reconnecting");
+    };
+    const handleOnline = () => {
+      setConnection("reconnecting");
+      void requestRoomReconnect(roomId).then(() => syncRoom(roomId));
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [activeRoomId, persistConnectionStatus, requestRoomReconnect, syncRoom]);
 
   const enterFlow = async (nextFlow: Exclude<Flow, "launcher">) => {
     setFlow(nextFlow);
@@ -401,13 +534,31 @@ export function Launcher() {
       setFormError(response.error.message);
       return false;
     }
+    const roomId = String(response.roomId);
+    const currentRoomId = lobby?.roomId;
+    if (
+      currentRoomId !== null &&
+      currentRoomId !== undefined &&
+      currentRoomId !== roomId
+    ) {
+      latestVersionRef.current = null;
+    }
+    const currentVersion = latestVersionRef.current;
+    if (
+      currentVersion !== null &&
+      response.snapshot.room.version < currentVersion
+    ) {
+      void syncRoom(roomId);
+      return false;
+    }
+    latestVersionRef.current = response.snapshot.room.version;
     setLobby({
-      roomId: String(response.roomId),
+      roomId,
       actorPlayerId:
         response.actorPlayerId === null ? null : String(response.actorPlayerId),
       snapshot: response.snapshot,
     });
-    sessionStorage.setItem("gamefella.roomId", String(response.roomId));
+    sessionStorage.setItem("gamefella.roomId", roomId);
     if (response.actorPlayerId !== null) {
       sessionStorage.setItem(
         "gamefella.playerId",
@@ -416,12 +567,26 @@ export function Launcher() {
     }
     if (response.snapshot.state !== "answering") {
       setDraftDirty(false);
+      setLocalAnswers({});
     }
     setFlow("launcher");
     setFormError(null);
     setConnection("online");
+    void realtimeRef.current?.publishInvalidation(
+      response.snapshot.room.version,
+    );
     return true;
   };
+
+  const postMutation = useCallback(
+    async (url: string, body: unknown, roomId?: string) =>
+      requestRoomMutation({
+        url,
+        body,
+        ...(roomId === undefined ? {} : { roomId, resync: syncRoom }),
+      }),
+    [syncRoom],
+  );
 
   const submitCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -443,16 +608,11 @@ export function Launcher() {
         randomKey,
       );
       createCommandRef.current = identity;
-      const response = await fetch("/api/room/create", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          idempotencyKey: identity.key,
-        }),
+      const result = await postMutation("/api/room/create", {
+        ...payload,
+        idempotencyKey: identity.key,
       });
-      const data: unknown = await response.json();
-      const parsed = parseRoomMutationResponse(data);
+      const parsed = parseRoomMutationResponse(result.data);
       if (isDefinitiveMutationResponse(parsed)) {
         createCommandRef.current = null;
       }
@@ -480,16 +640,11 @@ export function Launcher() {
         randomKey,
       );
       joinCommandRef.current = identity;
-      const response = await fetch("/api/room/join", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          idempotencyKey: identity.key,
-        }),
+      const result = await postMutation("/api/room/join", {
+        ...payload,
+        idempotencyKey: identity.key,
       });
-      const data: unknown = await response.json();
-      const parsed = parseRoomMutationResponse(data);
+      const parsed = parseRoomMutationResponse(result.data);
       if (isDefinitiveMutationResponse(parsed)) {
         joinCommandRef.current = null;
       }
@@ -522,17 +677,17 @@ export function Launcher() {
     );
     startCommandRef.current = identity;
     try {
-      const response = await fetch("/api/room/start", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const result = await postMutation(
+        "/api/room/start",
+        {
           roomId: lobby.roomId,
           expectedVersion: lobby.snapshot.room.version,
           idempotencyKey: identity.key,
-        }),
-      });
+        },
+        lobby.roomId,
+      );
       const parsed = parseRoomMutationResponse(
-        await response.json(),
+        result.data,
         null,
         "letter_selection",
       );
@@ -585,6 +740,11 @@ export function Launcher() {
     lobby !== null && isFinalResult(lobby.snapshot)
       ? { ...lobby, snapshot: lobby.snapshot }
       : null;
+  const currentTerminal =
+    lobby !== null &&
+    (lobby.snapshot.state === "closed" || lobby.snapshot.state === "expired")
+      ? lobby
+      : null;
   const currentPlayer = lobby?.snapshot.players.find(
     (player) => player.id === lobby.actorPlayerId,
   );
@@ -609,19 +769,19 @@ export function Launcher() {
     );
     reshuffleCommandRef.current = identity;
     try {
-      const response = await fetch("/api/room/reshuffle", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const result = await postMutation(
+        "/api/room/reshuffle",
+        {
           roomId: selection.roomId,
           currentRoundNumber: selection.snapshot.currentRound.roundNumber,
           expectedVersion: selection.snapshot.room.version,
           expectedCandidateLetter: candidate,
           idempotencyKey: identity.key,
-        }),
-      });
+        },
+        selection.roomId,
+      );
       const parsed = parseRoomMutationResponse(
-        await response.json(),
+        result.data,
         null,
         "letter_selection",
       );
@@ -655,22 +815,18 @@ export function Launcher() {
     );
     acceptCommandRef.current = identity;
     try {
-      const response = await fetch("/api/room/accept", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const result = await postMutation(
+        "/api/room/accept",
+        {
           roomId: selection.roomId,
           currentRoundNumber: selection.snapshot.currentRound.roundNumber,
           expectedVersion: selection.snapshot.room.version,
           expectedCandidateLetter: candidate,
           idempotencyKey: identity.key,
-        }),
-      });
-      const parsed = parseRoomMutationResponse(
-        await response.json(),
-        null,
-        "answering",
+        },
+        selection.roomId,
       );
+      const parsed = parseRoomMutationResponse(result.data, null, "answering");
       if (isDefinitiveMutationResponse(parsed)) {
         acceptCommandRef.current = null;
       }
@@ -725,27 +881,24 @@ export function Launcher() {
     );
     draftCommandRef.current = identity;
     try {
-      const response = await fetch("/api/room/draft", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const result = await postMutation(
+        "/api/room/draft",
+        {
           roomId,
           currentRoundNumber: snapshot.currentRound.roundNumber,
           expectedVersion: snapshot.room.version,
           answers,
           idempotencyKey: identity.key,
-        }),
-      });
-      const parsed = parseRoomMutationResponse(
-        await response.json(),
-        null,
-        "answering",
+        },
+        roomId,
       );
+      const parsed = parseRoomMutationResponse(result.data, null, "answering");
       if (isDefinitiveMutationResponse(parsed)) {
         draftCommandRef.current = null;
       }
       if (parsed.ok) {
         setDraftDirty(false);
+        setLocalAnswers({});
         applyMutation(parsed);
       } else {
         setFormError(parsed.error.message);
@@ -812,26 +965,23 @@ export function Launcher() {
         randomKey,
       );
       submitCommandRef.current = identity;
-      const response = await fetch("/api/room/submit", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const result = await postMutation(
+        "/api/room/submit",
+        {
           roomId: answering.roomId,
           currentRoundNumber: snapshot.currentRound.roundNumber,
           expectedVersion: snapshot.room.version,
           idempotencyKey: identity.key,
-        }),
-      });
-      const parsed = parseRoomMutationResponse(
-        await response.json(),
-        null,
-        "answering",
+        },
+        answering.roomId,
       );
+      const parsed = parseRoomMutationResponse(result.data, null, "answering");
       if (isDefinitiveMutationResponse(parsed)) {
         submitCommandRef.current = null;
       }
       if (parsed.ok) {
         setDraftDirty(false);
+        setLocalAnswers({});
         applyMutation(parsed);
       } else {
         setFormError(parsed.error.message);
@@ -863,21 +1013,17 @@ export function Launcher() {
     );
     revealCommandRef.current = identity;
     try {
-      const response = await fetch("/api/room/reveal", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const result = await postMutation(
+        "/api/room/reveal",
+        {
           roomId: answering.roomId,
           currentRoundNumber: answering.snapshot.currentRound.roundNumber,
           expectedVersion: answering.snapshot.room.version,
           idempotencyKey: identity.key,
-        }),
-      });
-      const parsed = parseRoomMutationResponse(
-        await response.json(),
-        null,
-        "reveal",
+        },
+        answering.roomId,
       );
+      const parsed = parseRoomMutationResponse(result.data, null, "reveal");
       if (isDefinitiveMutationResponse(parsed)) {
         revealCommandRef.current = null;
       }
@@ -909,18 +1055,18 @@ export function Launcher() {
     );
     advanceRevealCommandRef.current = identity;
     try {
-      const response = await fetch("/api/room/reveal-next", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const result = await postMutation(
+        "/api/room/reveal-next",
+        {
           roomId: reveal.roomId,
           currentRoundNumber: reveal.snapshot.currentRound.roundNumber,
           expectedVersion: reveal.snapshot.room.version,
           expectedRevealIndex,
           idempotencyKey: identity.key,
-        }),
-      });
-      const parsed = parseRoomMutationResponse(await response.json(), null, [
+        },
+        reveal.roomId,
+      );
+      const parsed = parseRoomMutationResponse(result.data, null, [
         "reveal",
         "round_result",
       ]);
@@ -954,17 +1100,17 @@ export function Launcher() {
     );
     nextRoundCommandRef.current = identity;
     try {
-      const response = await fetch("/api/room/next", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      const responseResult = await postMutation(
+        "/api/room/next",
+        {
           roomId: result.roomId,
           currentRoundNumber: result.snapshot.currentRound.roundNumber,
           expectedVersion: result.snapshot.room.version,
           idempotencyKey: identity.key,
-        }),
-      });
-      const parsed = parseRoomMutationResponse(await response.json(), null, [
+        },
+        result.roomId,
+      );
+      const parsed = parseRoomMutationResponse(responseResult.data, null, [
         "letter_selection",
         "final_result",
       ]);
@@ -983,9 +1129,11 @@ export function Launcher() {
     sessionStorage.removeItem("gamefella.roomId");
     sessionStorage.removeItem("gamefella.playerId");
     setLobby(null);
+    latestVersionRef.current = null;
     setFlow("launcher");
     setFormError(null);
     setDraftDirty(false);
+    setLocalAnswers({});
     setConnection("offline");
   };
 
@@ -1395,8 +1543,12 @@ export function Launcher() {
                   key={categoryId}
                   categoryId={categoryId}
                   categoryName={category.name}
-                  initialValue={value}
-                  onDirty={() => {
+                  value={localAnswers[categoryId] ?? value}
+                  onChange={(nextValue) => {
+                    setLocalAnswers((current) => ({
+                      ...current,
+                      [categoryId]: nextValue,
+                    }));
                     setDraftDirty(true);
                   }}
                 />
@@ -1763,6 +1915,37 @@ export function Launcher() {
     );
   }
 
+  if (currentTerminal !== null) {
+    const expired = currentTerminal.snapshot.state === "expired";
+    return (
+      <section
+        aria-labelledby="terminal-room-title"
+        className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+      >
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
+          Gamefella · ABC 5 Dasar
+        </p>
+        <h1
+          id="terminal-room-title"
+          className="mt-3 text-3xl font-bold tracking-tight text-slate-900"
+        >
+          {expired ? "Room expired" : "Room closed"}
+        </h1>
+        <p className="mt-3 text-sm leading-6 text-slate-600">
+          This authoritative room can no longer accept joins or game commands.
+          Scores and game data were not changed by the connection status.
+        </p>
+        <button
+          type="button"
+          onClick={returnToLauncher}
+          className="mt-6 rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+        >
+          Return to launcher
+        </button>
+      </section>
+    );
+  }
+
   const sessionMessage = (() => {
     switch (status.kind) {
       case "ready":
@@ -1782,7 +1965,7 @@ export function Launcher() {
       className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
     >
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-        Gamefella · M5
+        Gamefella · M6
       </p>
       <h1
         id="launcher-title"
