@@ -160,14 +160,14 @@ describe("M5 authoritative reveal and results", () => {
     await database.exec(setActor(1));
     let draft = await call(
       `select public.answer_update_draft(${sqlLiteral(roomId)}, ${version}, 1,
-       ${sqlLiteral(JSON.stringify({ [fruit]: "Jeruk", [animal]: "Kucing" }))}::jsonb,
+       ${sqlLiteral(JSON.stringify({ [fruit]: "éclair", [animal]: "\u{10000}x" }))}::jsonb,
        ${sqlLiteral(key("draft"))}) as result`,
     );
     version = draft.snapshot.room.version as number;
     await database.exec(setActor(2));
     draft = await call(
       `select public.answer_update_draft(${sqlLiteral(roomId)}, ${version}, 1,
-       ${sqlLiteral(JSON.stringify({ [fruit]: " jeruk ", [animal]: "Anjing" }))}::jsonb,
+       ${sqlLiteral(JSON.stringify({ [fruit]: "Éclair", [animal]: "\u{e000}x" }))}::jsonb,
        ${sqlLiteral(key("draft"))}) as result`,
     );
     version = draft.snapshot.room.version as number;
@@ -186,7 +186,11 @@ describe("M5 authoritative reveal and results", () => {
 
     const roundOneReveal = await revealRound(roomId, version);
     expect(roundOneReveal.snapshot.groups).toEqual([
-      expect.objectContaining({ normalizedValue: "jeruk", score: 100 }),
+      expect.objectContaining({
+        displayValue: "Éclair",
+        normalizedValue: "éclair",
+        score: 100,
+      }),
     ]);
     expect(roundOneReveal.snapshot.categoryScores).toHaveLength(3);
     const hiddenSyncs: unknown[] = [];
@@ -202,14 +206,30 @@ describe("M5 authoritative reveal and results", () => {
         scores: synced.snapshot.categoryScores,
       });
       if (number === 3) {
-        expect(JSON.stringify(synced.snapshot)).not.toContain("Jeruk");
-        expect(JSON.stringify(synced.snapshot)).not.toContain("Kucing");
+        expect(JSON.stringify(synced.snapshot)).toContain("Éclair");
+        expect(JSON.stringify(synced.snapshot)).not.toContain("\u{10000}x");
       }
     }
     expect(hiddenSyncs[1]).toEqual(hiddenSyncs[0]);
     expect(hiddenSyncs[2]).toEqual(hiddenSyncs[0]);
 
-    const roundOneResult = await finishReveal(roomId, 1, roundOneReveal);
+    await database.exec(setActor(1));
+    const roundOneAnimal = await call(
+      `select public.reveal_next_category(${sqlLiteral(roomId)},
+       ${roundOneReveal.snapshot.room.version}, 1, 0,
+       ${sqlLiteral(key("advance"))}) as result`,
+    );
+    expect(
+      roundOneAnimal.snapshot.groups.map(
+        (group: Record<string, any>) => group.normalizedValue,
+      ),
+    ).toEqual(["\u{e000}x", "\u{10000}x"]);
+    const roundOneResult = await call(
+      `select public.reveal_next_category(${sqlLiteral(roomId)},
+       ${roundOneAnimal.snapshot.room.version}, 1, 1,
+       ${sqlLiteral(key("advance"))}) as result`,
+    );
+    expect(roundOneResult.snapshot.state).toBe("round_result");
     expect(
       roundOneResult.snapshot.roundScores.map((entry: any) => entry.score),
     ).toEqual([150, 150, 0]);
@@ -354,29 +374,45 @@ describe("M5 authoritative reveal and results", () => {
        ${sqlLiteral(started.snapshot.currentRound.candidateLetter)},
        ${sqlLiteral(key("accept"))}, 1) as result`,
     );
+    const [fruit, animal] = await categoriesFor(roomId);
+    let version = accepted.snapshot.room.version as number;
+    const drafted = await call(
+      `select public.answer_update_draft(${sqlLiteral(roomId)}, ${version}, 1,
+       ${sqlLiteral(JSON.stringify({ [fruit]: "Apel", [animal]: "Anoa" }))}::jsonb,
+       ${sqlLiteral(key("ordered-draft"))}) as result`,
+    );
+    version = drafted.snapshot.room.version as number;
+    const submitted = await call(
+      `select public.answer_submit(${sqlLiteral(roomId)}, ${version}, 1,
+       ${sqlLiteral(key("ordered-submit"))}) as result`,
+    );
+    version = submitted.snapshot.room.version as number;
     const revealKey = key("replay-reveal");
     const revealed = await call(
       `select public.round_reveal(${sqlLiteral(roomId)},
-       ${accepted.snapshot.room.version}, 1,
+       ${version}, 1,
        ${sqlLiteral(revealKey)}) as result`,
     );
     const replay = await call(
       `select public.round_reveal(${sqlLiteral(roomId)},
-       ${accepted.snapshot.room.version}, 1,
+       ${version}, 1,
        ${sqlLiteral(revealKey)}) as result`,
     );
     expect(replay.replayed).toBe(true);
-    expect(revealed.snapshot.room.version).toBeGreaterThan(
-      accepted.snapshot.room.version,
-    );
+    expect(revealed.snapshot.room.version).toBeGreaterThan(version);
+    expect(revealed.snapshot.groups).toEqual([
+      expect.objectContaining({ displayValue: "Apel", score: 50 }),
+    ]);
 
+    await database.exec(setActor(2));
     const lateSubmit = await call(
       `select public.answer_submit(${sqlLiteral(roomId)},
        ${revealed.snapshot.room.version}, 1,
        ${sqlLiteral(key("late-submit"))}) as result`,
     );
-    expect(lateSubmit.error.code).toBe("INVALID_STATE");
+    expect(lateSubmit.error.code).toBe("SUBMISSION_LOCKED");
 
+    await database.exec(setActor(1));
     const staleReveal = await call(
       `select public.round_reveal(${sqlLiteral(roomId)},
        ${accepted.snapshot.room.version}, 1,
@@ -384,6 +420,15 @@ describe("M5 authoritative reveal and results", () => {
     );
     expect(staleReveal.error.code).toBe("STALE_STATE");
 
+    await database.exec(setActor(2));
+    const nonHostAdvance = await call(
+      `select public.reveal_next_category(${sqlLiteral(roomId)},
+       ${revealed.snapshot.room.version}, 1, 0,
+       ${sqlLiteral(key("bad-advance"))}) as result`,
+    );
+    expect(nonHostAdvance.error.code).toBe("NOT_HOST");
+
+    await database.exec(setActor(1));
     const advanceKey = key("replay-advance");
     const advanced = await call(
       `select public.reveal_next_category(${sqlLiteral(roomId)},
@@ -404,9 +449,47 @@ describe("M5 authoritative reveal and results", () => {
     );
     expect(staleAdvance.error.code).toBe("STALE_STATE");
 
+    const roundResult = await call(
+      `select public.reveal_next_category(${sqlLiteral(roomId)},
+       ${advanced.snapshot.room.version}, 1, 1,
+       ${sqlLiteral(key("finish-reveal"))}) as result`,
+    );
+    expect(roundResult.snapshot.state).toBe("round_result");
+
+    await database.exec(setActor(2));
+    const nonHostNext = await call(
+      `select public.round_next(${sqlLiteral(roomId)},
+       ${roundResult.snapshot.room.version}, 1,
+       ${sqlLiteral(key("bad-next"))}) as result`,
+    );
+    expect(nonHostNext.error.code).toBe("NOT_HOST");
+
+    await database.exec(setActor(1));
+    const staleNext = await call(
+      `select public.round_next(${sqlLiteral(roomId)},
+       ${advanced.snapshot.room.version}, 1,
+       ${sqlLiteral(key("stale-next"))}) as result`,
+    );
+    expect(staleNext.error.code).toBe("STALE_STATE");
+    const nextKey = key("replay-next");
+    const final = await call(
+      `select public.round_next(${sqlLiteral(roomId)},
+       ${roundResult.snapshot.room.version}, 1,
+       ${sqlLiteral(nextKey)}) as result`,
+    );
+    const replayedNext = await call(
+      `select public.round_next(${sqlLiteral(roomId)},
+       ${roundResult.snapshot.room.version}, 1,
+       ${sqlLiteral(nextKey)}) as result`,
+    );
+    expect(final.snapshot.state).toBe("final_result");
+    expect(replayedNext.replayed).toBe(true);
+
     await database.exec(setActor(1));
     await expect(
-      database.exec(`set role authenticated; update public.answers set score = 999`),
+      database.exec(
+        `set role authenticated; update public.answers set score = 999`,
+      ),
     ).rejects.toThrow();
     await database.exec("reset role");
     const frozenScores = await database.query<{ score: number | null }>(`
@@ -416,11 +499,43 @@ describe("M5 authoritative reveal and results", () => {
     `);
     expect(frozenScores.rows.every((row) => row.score !== 999)).toBe(true);
 
+    await database.exec(
+      "grant select on public.players, public.submissions, public.answers to authenticated",
+    );
     await database.exec(setActor(2));
-    await expect(
-      database.exec(`set role authenticated; select * from public.answers`),
-    ).rejects.toThrow();
+    await database.exec("set role authenticated");
+    const hiddenAnswers = await database.query<{
+      count: number;
+      values: string[];
+    }>(
+      `select count(*)::integer as count,
+              array_agg(a.raw_value order by a.raw_value) as values
+       from public.answers a
+       join public.submissions s on s.id = a.submission_id
+       where s.room_id = ${sqlLiteral(roomId)}`,
+    );
     await database.exec("reset role");
+    expect(hiddenAnswers.rows[0]).toEqual({ count: 2, values: ["", ""] });
+    await database.exec(setActor(1));
+    await database.exec("set role authenticated");
+    const ownAnswers = await database.query<{
+      count: number;
+      values: string[];
+    }>(
+      `select count(*)::integer as count,
+              array_agg(a.raw_value order by a.raw_value) as values
+       from public.answers a
+       join public.submissions s on s.id = a.submission_id
+       where s.room_id = ${sqlLiteral(roomId)}`,
+    );
+    await database.exec("reset role");
+    expect(ownAnswers.rows[0]).toEqual({
+      count: 2,
+      values: ["Anoa", "Apel"],
+    });
+    await database.exec(
+      "revoke select on public.players, public.submissions, public.answers from authenticated",
+    );
 
     const privileges = await database.query<{
       function_name: string;

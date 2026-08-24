@@ -270,6 +270,21 @@ const answerForCategory = (
   return answer;
 };
 
+const utf8Encoder = new TextEncoder();
+
+const compareUtf8 = (left: string, right: string): number => {
+  const leftBytes = utf8Encoder.encode(left);
+  const rightBytes = utf8Encoder.encode(right);
+  const length = Math.min(leftBytes.length, rightBytes.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = (leftBytes[index] ?? 0) - (rightBytes[index] ?? 0);
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return leftBytes.length - rightBytes.length;
+};
+
 const revealGroups = (
   round: Round,
   category: Category,
@@ -297,7 +312,7 @@ const revealGroups = (
         playerIds: [submission.playerId],
       });
     } else {
-      if (answer.rawValue < group.displayValue) {
+      if (compareUtf8(answer.rawValue, group.displayValue) < 0) {
         group.displayValue = answer.rawValue;
       }
       group.playerIds.push(submission.playerId);
@@ -305,7 +320,7 @@ const revealGroups = (
   }
 
   return [...groups.entries()]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .sort(([left], [right]) => compareUtf8(left, right))
     .map(([normalizedValue, group]) => ({
       displayValue: group.displayValue,
       normalizedValue,
