@@ -157,6 +157,38 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
     await database.exec(`reset role`);
   });
 
+  it("serializes shared identity connection contexts", async () => {
+    await database.exec(setActor(5));
+    const created = await database.query<ResultRow>(`
+      select public.room_create('Contexts', 1, '["Buah", "Hewan"]'::jsonb, 'contexts-create') as result
+    `);
+    const roomId = (created.rows[0]?.result as { roomId: string }).roomId;
+    await database.query<ResultRow>(`
+      select public.room_set_connection_context('${roomId}', 'tab-a', true) as result
+    `);
+    await database.query<ResultRow>(`
+      select public.room_set_connection_context('${roomId}', 'tab-b', true) as result
+    `);
+    const firstClose = await database.query<ResultRow>(`
+      select public.room_set_connection_context('${roomId}', 'tab-a', false) as result
+    `);
+    expect(firstClose.rows[0]?.result).toMatchObject({ activeContexts: 1 });
+    const stillOnline = await database.query<{ status: string }>(`
+      select connection_status as status from public.players
+      where room_id = '${roomId}' and auth_user_id = '${actorId(5)}'
+    `);
+    expect(stillOnline.rows[0]?.status).toBe("online");
+    const finalClose = await database.query<ResultRow>(`
+      select public.room_set_connection_context('${roomId}', 'tab-b', false) as result
+    `);
+    expect(finalClose.rows[0]?.result).toMatchObject({ activeContexts: 0 });
+    const offline = await database.query<{ status: string }>(`
+      select connection_status as status from public.players
+      where room_id = '${roomId}' and auth_user_id = '${actorId(5)}'
+    `);
+    expect(offline.rows[0]?.status).toBe("offline");
+  });
+
   it("marks expired rooms authoritatively and performs bounded repeatable cleanup", async () => {
     await database.exec(setActor(3));
     const created = await database.query<ResultRow>(`

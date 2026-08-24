@@ -267,6 +267,14 @@ export type Database = {
         };
         Returns: Json;
       };
+      room_set_connection_context: {
+        Args: {
+          target_room_id: string;
+          target_context_id: string;
+          context_active: boolean;
+        };
+        Returns: Json;
+      };
       room_recover_command: {
         Args: { p_idempotency_key: string; p_command_type: string };
         Returns: Json;

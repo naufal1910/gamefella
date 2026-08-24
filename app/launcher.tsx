@@ -184,6 +184,7 @@ export function Launcher() {
   const [busy, setBusy] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const realtimeRef = useRef<RoomRealtimeHandle | null>(null);
+  const connectionContextRef = useRef(randomKey());
   const latestVersionRef = useRef<number | null>(null);
   const syncInFlightRef = useRef<{
     readonly roomId: string;
@@ -411,12 +412,26 @@ export function Launcher() {
   const activePlayerId = lobby?.actorPlayerId ?? null;
 
   const persistConnectionStatus = useCallback(
-    async (roomId: string, nextStatus: Connection, keepalive = false) => {
+    async (
+      roomId: string,
+      nextStatus: Connection,
+      keepalive = false,
+      contextActive?: boolean,
+    ) => {
       try {
         const response = await fetch("/api/room/status", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ roomId, status: nextStatus }),
+          body: JSON.stringify({
+            roomId,
+            status: nextStatus,
+            ...(contextActive === undefined
+              ? {}
+              : {
+                  contextId: connectionContextRef.current,
+                  contextActive,
+                }),
+          }),
           keepalive,
         });
         if (response.ok && !keepalive) {
@@ -436,6 +451,7 @@ export function Launcher() {
       return undefined;
     }
     const roomId = activeRoomId;
+    void persistConnectionStatus(roomId, "online", false, true);
     const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
       onInvalidate: (event) => {
         const currentVersion = latestVersionRef.current;
@@ -456,7 +472,7 @@ export function Launcher() {
             if (tracked === "ok") {
               setConnection("online");
               void requestRoomReconnect(roomId).then(() => syncRoom(roomId));
-              void persistConnectionStatus(roomId, "online");
+              void persistConnectionStatus(roomId, "online", false, true);
               void realtime.publishInvalidation(
                 latestVersionRef.current ?? undefined,
               );
@@ -487,9 +503,7 @@ export function Launcher() {
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
       }
-      if (realtime.isSolePlayerContext()) {
-        void persistConnectionStatus(roomId, "offline", true);
-      }
+      void persistConnectionStatus(roomId, "offline", true, false);
       void client.removeChannel(realtime.channel);
     };
   }, [

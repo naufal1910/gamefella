@@ -42,6 +42,20 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  if (
+    (payload.contextId === undefined) !==
+      (payload.contextActive === undefined) ||
+    (payload.contextId !== undefined &&
+      (typeof payload.contextId !== "string" ||
+        payload.contextId.length === 0 ||
+        payload.contextId.length > 128 ||
+        typeof payload.contextActive !== "boolean"))
+  ) {
+    return NextResponse.json(
+      { ok: false, error: clientSafeError("INVALID_COMMAND") },
+      { status: 400 },
+    );
+  }
 
   try {
     const client = await createServerSupabaseClient();
@@ -51,10 +65,17 @@ export async function POST(request: Request) {
         { status: 401 },
       );
     }
-    const { data, error } = await client.rpc("room_set_connection_status", {
-      target_room_id: payload.roomId.trim(),
-      next_status: payload.status as (typeof statuses)[number],
-    });
+    const { data, error } =
+      typeof payload.contextId === "string"
+        ? await client.rpc("room_set_connection_context", {
+            target_room_id: payload.roomId.trim(),
+            target_context_id: payload.contextId,
+            context_active: payload.contextActive as boolean,
+          })
+        : await client.rpc("room_set_connection_status", {
+            target_room_id: payload.roomId.trim(),
+            next_status: payload.status as (typeof statuses)[number],
+          });
     const result = data as { ok?: boolean; error?: { code?: string } } | null;
     if (error !== null || result?.ok !== true) {
       const expired = error === null && result?.error?.code === "ROOM_EXPIRED";

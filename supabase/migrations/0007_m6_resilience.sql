@@ -78,6 +78,17 @@ revoke all on table public.room_rate_limit_buckets from public, anon, authentica
 create index if not exists room_rate_limit_window_idx
   on public.room_rate_limit_buckets (window_started_at);
 
+create table public.room_connection_contexts (
+  room_id uuid not null references public.rooms(id) on delete cascade,
+  auth_user_id uuid not null references auth.users(id) on delete cascade,
+  context_id text not null check (char_length(context_id) between 1 and 128),
+  refreshed_at timestamptz not null default now(),
+  primary key (room_id, auth_user_id, context_id)
+);
+
+alter table public.room_connection_contexts enable row level security;
+revoke all on table public.room_connection_contexts from public, anon, authenticated;
+
 create or replace function public.m6_has_receipt(
   actor_id uuid,
   p_idempotency_key text
@@ -743,6 +754,79 @@ begin
 end;
 $$;
 
+create or replace function public.room_set_connection_context(
+  target_room_id uuid,
+  target_context_id text,
+  context_active boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  room_row public.rooms%rowtype;
+  active_contexts integer;
+begin
+  if auth.uid() is null or target_room_id is null
+     or target_context_id is null
+     or char_length(target_context_id) not between 1 and 128
+     or context_active is null then
+    return public.m6_failure('INVALID_COMMAND');
+  end if;
+  perform pg_advisory_xact_lock(
+    hashtext(target_room_id::text || ':' || auth.uid()::text)
+  );
+  select * into room_row
+  from public.rooms
+  where id = target_room_id
+  for update;
+  if not found then
+    return public.m6_failure('NOT_ROOM_MEMBER');
+  end if;
+  if room_row.state = 'expired' or room_row.expires_at <= now() then
+    if room_row.state <> 'expired' then
+      update public.rooms
+      set state = 'expired', expired_at = now(), updated_at = now(), version = version + 1
+      where id = room_row.id and state not in ('expired', 'closed');
+    end if;
+    return public.m6_failure('ROOM_EXPIRED');
+  end if;
+  if room_row.state = 'closed' then
+    return public.m6_failure('ROOM_CLOSED');
+  end if;
+  if not exists (
+    select 1 from public.players
+    where room_id = target_room_id and auth_user_id = auth.uid()
+  ) then
+    return public.m6_failure('NOT_ROOM_MEMBER');
+  end if;
+  if context_active then
+    insert into public.room_connection_contexts (
+      room_id, auth_user_id, context_id, refreshed_at
+    ) values (
+      target_room_id, auth.uid(), target_context_id, now()
+    )
+    on conflict (room_id, auth_user_id, context_id)
+    do update set refreshed_at = excluded.refreshed_at;
+  else
+    delete from public.room_connection_contexts
+    where room_id = target_room_id
+      and auth_user_id = auth.uid()
+      and context_id = target_context_id;
+  end if;
+  select count(*)::integer into active_contexts
+  from public.room_connection_contexts
+  where room_id = target_room_id and auth_user_id = auth.uid();
+  update public.players
+  set connection_status = case when active_contexts > 0 then 'online' else 'offline' end,
+      last_seen_at = now(),
+      grace_until = null
+  where room_id = target_room_id and auth_user_id = auth.uid();
+  return jsonb_build_object('ok', true, 'activeContexts', active_contexts);
+end;
+$$;
+
 -- Bounded, repeatable cleanup path. Rooms are marked first and deleted only
 -- after the one-hour safety buffer; closed/active rooms are never selected.
 create or replace function public.cleanup_expired_rooms(batch_size integer default 100)
@@ -823,6 +907,8 @@ revoke all on function public.room_recover_command(text, text)
   from public, anon;
 revoke all on function public.room_set_connection_status(uuid, public.connection_status)
   from public, anon;
+revoke all on function public.room_set_connection_context(uuid, text, boolean)
+  from public, anon;
 revoke all on function public.cleanup_expired_rooms(integer)
   from public, anon, authenticated;
 
@@ -849,6 +935,8 @@ grant execute on function public.room_reconnect(uuid, text)
 grant execute on function public.room_recover_command(text, text)
   to authenticated;
 grant execute on function public.room_set_connection_status(uuid, public.connection_status)
+  to authenticated;
+grant execute on function public.room_set_connection_context(uuid, text, boolean)
   to authenticated;
 
 -- A member may publish only an empty invalidation or its numeric room version;
