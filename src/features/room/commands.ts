@@ -1,9 +1,12 @@
 import { clientSafeError, toClientSafeError } from "../../domain/errors";
 import type {
   AcceptLetterCommand,
+  AdvanceRevealCommand,
   CreateRoomCommand,
   JoinRoomCommand,
+  NextRoundCommand,
   ReshuffleLetterCommand,
+  RevealRoundCommand,
   RoomScopedCommandBase,
   StartGameCommand,
   SubmitAnswerCommand,
@@ -279,3 +282,93 @@ export const executeAnswerSubmit = async (
 };
 
 export const executeSubmitAnswer = executeAnswerSubmit;
+
+export const executeRevealRound = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: RevealRoundCommand,
+): Promise<RoomMutationResponse> => {
+  if (
+    !scopedCommandIsValid(command, command.currentRoundNumber) ||
+    command.currentRoundNumber < 1 ||
+    command.expectedVersion === null
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("round_reveal", {
+      target_room_id: String(command.roomId),
+      expected_version: command.expectedVersion,
+      expected_round_number: command.currentRoundNumber,
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(data, error, "reveal");
+  } catch {
+    return unavailable();
+  }
+};
+
+export const executeAdvanceReveal = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: AdvanceRevealCommand,
+  expectedState: "reveal" | "round_result" = "reveal",
+): Promise<RoomMutationResponse> => {
+  if (
+    !scopedCommandIsValid(command, command.currentRoundNumber) ||
+    command.currentRoundNumber < 1 ||
+    command.expectedVersion === null ||
+    !Number.isInteger(command.payload?.expectedRevealIndex) ||
+    command.payload.expectedRevealIndex < 0
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("reveal_next_category", {
+      target_room_id: String(command.roomId),
+      expected_version: command.expectedVersion,
+      expected_round_number: command.currentRoundNumber,
+      expected_reveal_index: command.payload.expectedRevealIndex,
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(
+      data,
+      error,
+      expectedState === "reveal" ? ["reveal", "round_result"] : expectedState,
+    );
+  } catch {
+    return unavailable();
+  }
+};
+
+export const executeNextRound = async (
+  client: Pick<ServerSupabaseClient, "rpc">,
+  command: NextRoundCommand,
+  expectedState: "letter_selection" | "final_result" = "letter_selection",
+): Promise<RoomMutationResponse> => {
+  if (
+    !scopedCommandIsValid(command, command.currentRoundNumber) ||
+    command.currentRoundNumber < 1 ||
+    command.expectedVersion === null
+  ) {
+    return invalid();
+  }
+
+  try {
+    const { data, error } = await client.rpc("round_next", {
+      target_room_id: String(command.roomId),
+      expected_version: command.expectedVersion,
+      expected_round_number: command.currentRoundNumber,
+      p_idempotency_key: String(command.idempotencyKey),
+    });
+    return parseRoomMutationResponse(
+      data,
+      error,
+      expectedState === "letter_selection"
+        ? ["letter_selection", "final_result"]
+        : expectedState,
+    );
+  } catch {
+    return unavailable();
+  }
+};

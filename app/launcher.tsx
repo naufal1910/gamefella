@@ -19,8 +19,11 @@ import { clientSafeError } from "@/src/domain/errors";
 import { characterCount, truncateCharacters } from "@/src/domain/text";
 import type {
   AnsweringSnapshot,
+  FinalResultSnapshot,
   LetterSelectionSnapshot,
   LobbySnapshot,
+  RevealSnapshot,
+  RoundResultSnapshot,
   SanitizedSnapshot,
 } from "@/src/domain/snapshots";
 
@@ -87,6 +90,21 @@ const connectionLabel = (status: Connection): string => {
 
 const isLobby = (snapshot: SanitizedSnapshot): snapshot is LobbySnapshot =>
   snapshot.state === "lobby";
+
+const isAnswering = (
+  snapshot: SanitizedSnapshot,
+): snapshot is AnsweringSnapshot => snapshot.state === "answering";
+
+const isReveal = (snapshot: SanitizedSnapshot): snapshot is RevealSnapshot =>
+  snapshot.state === "reveal";
+
+const isRoundResult = (
+  snapshot: SanitizedSnapshot,
+): snapshot is RoundResultSnapshot => snapshot.state === "round_result";
+
+const isFinalResult = (
+  snapshot: SanitizedSnapshot,
+): snapshot is FinalResultSnapshot => snapshot.state === "final_result";
 
 type AnswerInputProps = {
   readonly categoryId: string;
@@ -163,8 +181,12 @@ export function Launcher() {
   const acceptCommandRef = useRef<PendingCommandIdentity | null>(null);
   const draftCommandRef = useRef<PendingCommandIdentity | null>(null);
   const submitCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const revealCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const advanceRevealCommandRef = useRef<PendingCommandIdentity | null>(null);
+  const nextRoundCommandRef = useRef<PendingCommandIdentity | null>(null);
   const answerFormRef = useRef<HTMLFormElement | null>(null);
   const [draftDirty, setDraftDirty] = useState(false);
+  const [revealConfirmOpen, setRevealConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (client === null) {
@@ -545,7 +567,22 @@ export function Launcher() {
       : null;
   const currentAnswering:
     (LobbyState & { readonly snapshot: AnsweringSnapshot }) | null =
-    lobby !== null && lobby.snapshot.state === "answering"
+    lobby !== null && isAnswering(lobby.snapshot)
+      ? { ...lobby, snapshot: lobby.snapshot }
+      : null;
+  const currentReveal:
+    (LobbyState & { readonly snapshot: RevealSnapshot }) | null =
+    lobby !== null && isReveal(lobby.snapshot)
+      ? { ...lobby, snapshot: lobby.snapshot }
+      : null;
+  const currentRoundResult:
+    (LobbyState & { readonly snapshot: RoundResultSnapshot }) | null =
+    lobby !== null && isRoundResult(lobby.snapshot)
+      ? { ...lobby, snapshot: lobby.snapshot }
+      : null;
+  const currentFinalResult:
+    (LobbyState & { readonly snapshot: FinalResultSnapshot }) | null =
+    lobby !== null && isFinalResult(lobby.snapshot)
       ? { ...lobby, snapshot: lobby.snapshot }
       : null;
   const currentPlayer = lobby?.snapshot.players.find(
@@ -804,6 +841,152 @@ export function Launcher() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const revealRound = async () => {
+    const answering = currentAnswering;
+    if (answering === null) {
+      return;
+    }
+    if (!amHost) {
+      setFormError(clientSafeError("NOT_HOST").message);
+      return;
+    }
+    setRevealConfirmOpen(false);
+    setBusy(true);
+    setFormError(null);
+    const fingerprint = `${answering.roomId}:reveal:${answering.snapshot.room.version}`;
+    const identity = commandIdentityFor(
+      revealCommandRef.current,
+      fingerprint,
+      randomKey,
+    );
+    revealCommandRef.current = identity;
+    try {
+      const response = await fetch("/api/room/reveal", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId: answering.roomId,
+          currentRoundNumber: answering.snapshot.currentRound.roundNumber,
+          expectedVersion: answering.snapshot.room.version,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const parsed = parseRoomMutationResponse(
+        await response.json(),
+        null,
+        "reveal",
+      );
+      if (isDefinitiveMutationResponse(parsed)) {
+        revealCommandRef.current = null;
+      }
+      applyMutation(parsed);
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const advanceReveal = async () => {
+    const reveal = currentReveal;
+    if (reveal === null) {
+      return;
+    }
+    if (!amHost) {
+      setFormError(clientSafeError("NOT_HOST").message);
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    const expectedRevealIndex = reveal.snapshot.currentRevealIndex;
+    const fingerprint = `${reveal.roomId}:reveal-next:${reveal.snapshot.room.version}:${expectedRevealIndex}`;
+    const identity = commandIdentityFor(
+      advanceRevealCommandRef.current,
+      fingerprint,
+      randomKey,
+    );
+    advanceRevealCommandRef.current = identity;
+    try {
+      const response = await fetch("/api/room/reveal-next", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId: reveal.roomId,
+          currentRoundNumber: reveal.snapshot.currentRound.roundNumber,
+          expectedVersion: reveal.snapshot.room.version,
+          expectedRevealIndex,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const parsed = parseRoomMutationResponse(await response.json(), null, [
+        "reveal",
+        "round_result",
+      ]);
+      if (isDefinitiveMutationResponse(parsed)) {
+        advanceRevealCommandRef.current = null;
+      }
+      applyMutation(parsed);
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const nextRound = async () => {
+    const result = currentRoundResult;
+    if (result === null) {
+      return;
+    }
+    if (!amHost) {
+      setFormError(clientSafeError("NOT_HOST").message);
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    const fingerprint = `${result.roomId}:next:${result.snapshot.room.version}`;
+    const identity = commandIdentityFor(
+      nextRoundCommandRef.current,
+      fingerprint,
+      randomKey,
+    );
+    nextRoundCommandRef.current = identity;
+    try {
+      const response = await fetch("/api/room/next", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          roomId: result.roomId,
+          currentRoundNumber: result.snapshot.currentRound.roundNumber,
+          expectedVersion: result.snapshot.room.version,
+          idempotencyKey: identity.key,
+        }),
+      });
+      const parsed = parseRoomMutationResponse(await response.json(), null, [
+        "letter_selection",
+        "final_result",
+      ]);
+      if (isDefinitiveMutationResponse(parsed)) {
+        nextRoundCommandRef.current = null;
+      }
+      applyMutation(parsed);
+    } catch {
+      setFormError(clientSafeError("SERVICE_UNAVAILABLE").message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const returnToLauncher = () => {
+    sessionStorage.removeItem("gamefella.roomId");
+    sessionStorage.removeItem("gamefella.playerId");
+    setLobby(null);
+    setFlow("launcher");
+    setFormError(null);
+    setDraftDirty(false);
+    setConnection("offline");
   };
 
   if (currentLobby !== null) {
@@ -1102,6 +1285,89 @@ export function Launcher() {
           </p>
         </div>
 
+        <div
+          className={`mt-6 rounded-xl border p-4 ${snapshot.players.some((player) => !player.hasSubmitted) ? "border-amber-300 bg-amber-50 text-amber-950" : "border-emerald-200 bg-emerald-50 text-emerald-950"}`}
+          role={
+            snapshot.players.some((player) => !player.hasSubmitted)
+              ? "alert"
+              : undefined
+          }
+          aria-live="polite"
+        >
+          {snapshot.players.some((player) => !player.hasSubmitted) ? (
+            <>
+              <p className="font-semibold">
+                {
+                  snapshot.players.filter((player) => !player.hasSubmitted)
+                    .length
+                }{" "}
+                player(s) have not submitted.
+              </p>
+              <p className="mt-1 text-sm leading-6">
+                The Game Master may reveal now. Unsubmitted answers score zero,
+                including answers left in an unlocked draft.
+              </p>
+            </>
+          ) : (
+            <p className="font-semibold">Everyone has submitted.</p>
+          )}
+        </div>
+
+        <div className="mt-4 rounded-xl border border-slate-200 p-4">
+          {amHost ? (
+            <button
+              type="button"
+              onClick={() => setRevealConfirmOpen(true)}
+              disabled={busy}
+              className="rounded-lg bg-rose-700 px-5 py-3 font-semibold text-white transition hover:bg-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            >
+              Reveal round
+            </button>
+          ) : (
+            <p className="text-sm font-medium text-slate-700">
+              Waiting for the Game Master to reveal this round.
+            </p>
+          )}
+        </div>
+
+        {revealConfirmOpen && amHost && (
+          <div
+            className="mt-4 rounded-xl border-2 border-rose-300 bg-rose-50 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reveal-confirm-title"
+          >
+            <h2
+              id="reveal-confirm-title"
+              className="font-semibold text-rose-950"
+            >
+              Confirm reveal
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-rose-900">
+              Reveal freezes the submission set at the server. Any player who
+              has not submitted before that transaction scores zero, and no one
+              can edit or submit afterward.
+            </p>
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => setRevealConfirmOpen(false)}
+                className="rounded-lg border border-rose-300 bg-white px-5 py-3 font-semibold text-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void revealRound()}
+                disabled={busy}
+                className="rounded-lg bg-rose-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+              >
+                {busy ? "Revealing…" : "Confirm and reveal"}
+              </button>
+            </div>
+          </div>
+        )}
+
         <form
           key={`${currentAnswering.roomId}:${snapshot.currentRound.roundNumber}:${snapshot.ownSubmission.status}`}
           ref={answerFormRef}
@@ -1220,6 +1486,283 @@ export function Launcher() {
     );
   }
 
+  if (currentReveal !== null) {
+    const snapshot = currentReveal.snapshot;
+    const scoreByPlayer = new Map(
+      snapshot.categoryScores.map((entry) => [
+        String(entry.playerId),
+        entry.score,
+      ]),
+    );
+    const nameByPlayer = new Map(
+      snapshot.players.map((player) => [String(player.id), player.displayName]),
+    );
+    return (
+      <section
+        aria-labelledby="reveal-title"
+        className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+      >
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
+          Gamefella · ABC 5 Dasar
+        </p>
+        <h1
+          id="reveal-title"
+          className="mt-2 text-3xl font-bold tracking-tight"
+        >
+          Reveal · {snapshot.currentCategory.name}
+        </h1>
+        <p className="mt-2 text-sm text-slate-600">
+          Round {snapshot.currentRound.roundNumber} · category index{" "}
+          {snapshot.currentRevealIndex + 1}
+        </p>
+        <p className="mt-4 text-sm text-slate-600" aria-live="polite">
+          {connectionLabel(connection)}
+        </p>
+        {formError !== null && (
+          <p
+            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            role="alert"
+          >
+            {formError}
+          </p>
+        )}
+
+        <div className="mt-6 rounded-xl border border-indigo-200 bg-indigo-50 p-5">
+          <h2 className="font-semibold text-indigo-950">
+            Submitted answer groups
+          </h2>
+          <p className="mt-1 text-sm text-indigo-900">
+            Only submitted answers for this category are shown. Matching is
+            based on normalized text; the displayed value preserves an answer’s
+            raw text.
+          </p>
+          {snapshot.groups.length === 0 ? (
+            <p className="mt-4 rounded-lg bg-white p-4 text-sm text-slate-700">
+              No non-empty submitted answers for this category.
+            </p>
+          ) : (
+            <ul className="mt-4 space-y-3" aria-label="Revealed answer groups">
+              {snapshot.groups.map((group) => (
+                <li
+                  key={group.normalizedValue}
+                  className="rounded-lg bg-white p-4"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="font-semibold text-slate-950">
+                      {group.displayValue}
+                    </span>
+                    <span className="text-sm font-semibold text-indigo-700">
+                      {group.score} points · {group.count} player(s)
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-600">
+                    {group.playerIds
+                      .map(
+                        (playerId) =>
+                          nameByPlayer.get(String(playerId)) ?? "Player",
+                      )
+                      .join(", ")}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="mt-6 rounded-xl bg-slate-50 p-4">
+          <h2 className="font-semibold text-slate-900">Category scores</h2>
+          <ul
+            className="mt-3 grid gap-2 sm:grid-cols-2"
+            aria-label="Category scores"
+          >
+            {snapshot.players.map((player) => (
+              <li
+                key={String(player.id)}
+                className="flex justify-between rounded-lg bg-white px-3 py-2 text-sm"
+              >
+                <span>{player.displayName}</span>
+                <strong>{scoreByPlayer.get(String(player.id)) ?? 0}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+          {amHost ? (
+            <button
+              type="button"
+              onClick={() => void advanceReveal()}
+              disabled={busy}
+              className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            >
+              {busy ? "Advancing…" : "Continue reveal"}
+            </button>
+          ) : (
+            <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700">
+              Waiting for the Game Master to continue the reveal.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void syncRoom(currentReveal.roomId)}
+            className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+          >
+            Refresh authoritative snapshot
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (currentRoundResult !== null) {
+    const snapshot = currentRoundResult.snapshot;
+    return (
+      <section
+        aria-labelledby="round-result-title"
+        className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+      >
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
+          Gamefella · ABC 5 Dasar
+        </p>
+        <h1
+          id="round-result-title"
+          className="mt-2 text-3xl font-bold tracking-tight"
+        >
+          Round {snapshot.currentRound.roundNumber} results
+        </h1>
+        <p className="mt-4 text-sm text-slate-600" aria-live="polite">
+          {connectionLabel(connection)}
+        </p>
+        {formError !== null && (
+          <p
+            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            role="alert"
+          >
+            {formError}
+          </p>
+        )}
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 p-4">
+            <h2 className="font-semibold text-slate-900">This round</h2>
+            <ul className="mt-3 space-y-2" aria-label="Round scores">
+              {snapshot.roundScores.map((entry) => (
+                <li
+                  key={String(entry.playerId)}
+                  className="flex justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"
+                >
+                  <span>{entry.displayName}</span>
+                  <strong>{entry.score}</strong>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+            <h2 className="font-semibold text-indigo-950">
+              Cumulative leaderboard
+            </h2>
+            <ol className="mt-3 space-y-2" aria-label="Cumulative leaderboard">
+              {snapshot.leaderboard.map((entry) => (
+                <li
+                  key={String(entry.playerId)}
+                  className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm"
+                >
+                  <span>
+                    <strong className="mr-2">#{entry.rank}</strong>
+                    {entry.displayName}
+                  </span>
+                  <strong>{entry.totalScore}</strong>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+          {amHost ? (
+            <button
+              type="button"
+              onClick={() => void nextRound()}
+              disabled={busy}
+              className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
+            >
+              {busy ? "Starting next round…" : "Start next round"}
+            </button>
+          ) : (
+            <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700">
+              Waiting for the Game Master to start the next round.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void syncRoom(currentRoundResult.roomId)}
+            className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+          >
+            Refresh authoritative snapshot
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (currentFinalResult !== null) {
+    const snapshot = currentFinalResult.snapshot;
+    return (
+      <section
+        aria-labelledby="final-result-title"
+        className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+      >
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
+          Gamefella · ABC 5 Dasar
+        </p>
+        <h1
+          id="final-result-title"
+          className="mt-2 text-3xl font-bold tracking-tight"
+        >
+          Final results
+        </h1>
+        <p className="mt-2 text-sm text-slate-600">
+          The game is complete. This authoritative leaderboard is the final
+          state.
+        </p>
+        <p className="mt-4 text-sm text-slate-600" aria-live="polite">
+          {connectionLabel(connection)}
+        </p>
+        {formError !== null && (
+          <p
+            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            role="alert"
+          >
+            {formError}
+          </p>
+        )}
+        <ol className="mt-6 space-y-3" aria-label="Final leaderboard">
+          {snapshot.leaderboard.map((entry) => (
+            <li
+              key={String(entry.playerId)}
+              className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-4"
+            >
+              <span>
+                <strong className="mr-3 text-indigo-700">#{entry.rank}</strong>
+                {entry.displayName}
+              </span>
+              <strong className="text-xl text-indigo-950">
+                {entry.totalScore}
+              </strong>
+            </li>
+          ))}
+        </ol>
+        <button
+          type="button"
+          onClick={returnToLauncher}
+          className="mt-6 rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+        >
+          Return to launcher
+        </button>
+      </section>
+    );
+  }
+
   const sessionMessage = (() => {
     switch (status.kind) {
       case "ready":
@@ -1239,7 +1782,7 @@ export function Launcher() {
       className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
     >
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-        Gamefella · M3
+        Gamefella · M5
       </p>
       <h1
         id="launcher-title"

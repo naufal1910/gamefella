@@ -804,6 +804,8 @@ export class MvpGameService {
       round.revealedAt = iso(this.now());
       round.currentRevealIndex = 0;
       round.status = "reveal";
+      round.version = (round.version ?? 0) + 1;
+      round.lastCommandIdempotencyKey = String(command.idempotencyKey);
       for (const player of room.players) {
         player.totalScore += frozen.playerScores[String(player.id)] ?? 0;
       }
@@ -834,6 +836,8 @@ export class MvpGameService {
       const now = this.now();
       if (round.currentRevealIndex + 1 < room.categories.length) {
         round.currentRevealIndex += 1;
+        round.version = (round.version ?? 0) + 1;
+        round.lastCommandIdempotencyKey = String(command.idempotencyKey);
         room.currentRevealIndex = round.currentRevealIndex;
         this.bumpMeaningfulActivity(room, now);
         return {
@@ -845,6 +849,8 @@ export class MvpGameService {
       round.status = "round_result";
       round.completedAt = iso(now);
       round.currentRevealIndex = null;
+      round.version = (round.version ?? 0) + 1;
+      round.lastCommandIdempotencyKey = String(command.idempotencyKey);
       room.state = "round_result";
       room.currentRevealIndex = null;
       this.bumpMeaningfulActivity(room, now);
@@ -864,6 +870,8 @@ export class MvpGameService {
       const round = currentRound(room);
       const now = this.now();
       if (round.roundNumber >= room.totalRounds) {
+        round.version = (round.version ?? 0) + 1;
+        round.lastCommandIdempotencyKey = String(command.idempotencyKey);
         room.state = "final_result";
         room.currentRevealIndex = null;
         this.bumpMeaningfulActivity(room, now);

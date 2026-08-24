@@ -273,12 +273,26 @@ const answerForCategory = (
 const revealGroups = (
   round: Round,
   category: Category,
+  players: readonly Player[],
 ): AnswerGroupSnapshot[] => {
   const groups = new Map<
     string,
     { displayValue: string; playerIds: PlayerId[] }
   >();
-  for (const submission of round.submissions) {
+  const joinedOrder = new Map(
+    players.map((player) => [String(player.id), player.joinedOrder]),
+  );
+  const orderedSubmissions = [...round.submissions].sort(
+    (left, right) =>
+      (joinedOrder.get(String(left.playerId)) ?? Number.MAX_SAFE_INTEGER) -
+        (joinedOrder.get(String(right.playerId)) ?? Number.MAX_SAFE_INTEGER) ||
+      (String(left.playerId) < String(right.playerId)
+        ? -1
+        : String(left.playerId) > String(right.playerId)
+          ? 1
+          : 0),
+  );
+  for (const submission of orderedSubmissions) {
     if (submission.status !== "submitted") {
       continue;
     }
@@ -293,17 +307,54 @@ const revealGroups = (
         playerIds: [submission.playerId],
       });
     } else {
+      const currentPlayerOrder =
+        joinedOrder.get(String(submission.playerId)) ?? Number.MAX_SAFE_INTEGER;
+      const firstPlayerId = group.playerIds[0];
+      const firstPlayerOrder =
+        firstPlayerId === undefined
+          ? Number.MAX_SAFE_INTEGER
+          : (joinedOrder.get(String(firstPlayerId)) ?? Number.MAX_SAFE_INTEGER);
+      if (
+        currentPlayerOrder < firstPlayerOrder ||
+        (currentPlayerOrder === firstPlayerOrder &&
+          String(submission.playerId) < String(firstPlayerId))
+      ) {
+        group.displayValue = answer.rawValue;
+      }
       group.playerIds.push(submission.playerId);
     }
   }
 
-  return [...groups.entries()].map(([normalizedValue, group]) => ({
-    displayValue: group.displayValue,
-    normalizedValue,
-    playerIds: group.playerIds,
-    count: group.playerIds.length,
-    score: group.playerIds.length > 1 ? 100 : 50,
-  }));
+  return [...groups.entries()]
+    .sort(([, left], [, right]) => {
+      const leftPlayerId = left.playerIds[0];
+      const rightPlayerId = right.playerIds[0];
+      return (
+        (joinedOrder.get(String(leftPlayerId)) ?? Number.MAX_SAFE_INTEGER) -
+          (joinedOrder.get(String(rightPlayerId)) ?? Number.MAX_SAFE_INTEGER) ||
+        (String(leftPlayerId) < String(rightPlayerId)
+          ? -1
+          : String(leftPlayerId) > String(rightPlayerId)
+            ? 1
+            : 0)
+      );
+    })
+    .map(([normalizedValue, group]) => ({
+      displayValue: group.displayValue,
+      normalizedValue,
+      playerIds: [...group.playerIds].sort(
+        (left, right) =>
+          (joinedOrder.get(String(left)) ?? Number.MAX_SAFE_INTEGER) -
+            (joinedOrder.get(String(right)) ?? Number.MAX_SAFE_INTEGER) ||
+          (String(left) < String(right)
+            ? -1
+            : String(left) > String(right)
+              ? 1
+              : 0),
+      ),
+      count: group.playerIds.length,
+      score: group.playerIds.length > 1 ? 100 : 50,
+    }));
 };
 
 const roundScoreSnapshots = (room: Room, round: Round): RoundScoreSnapshot[] =>
@@ -400,7 +451,7 @@ export const toSanitizedSnapshot = (
           sortOrder: category.sortOrder,
           index,
         },
-        groups: revealGroups(round, category),
+        groups: revealGroups(round, category, room.players),
         categoryScores: room.players.map((player) => ({
           playerId: player.id,
           score: scores[String(player.id)] ?? 0,
