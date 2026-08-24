@@ -19,6 +19,7 @@ When updating this file, preserve this bar for all agents and keep entries conci
 - The M2 room/lobby RPC, HTTP, and realtime boundary is documented in `docs/m2-rooms-lobby.md`; its provider migration is `supabase/migrations/0003_m2_rooms_lobby.sql` and the complete local gate remains `npm run check`.
 - The M3 authoritative round/letter RPC and UI boundary is documented in `docs/m3-rounds-letter-selection.md`; its provider migration is `supabase/migrations/0004_m3_round_letter_selection.sql` and the complete local gate remains `npm run check`.
 - The M4 secret-answering RPC/UI boundary is documented in `docs/m4-answering.md`; its provider migration is `supabase/migrations/0005_m4_answering.sql` and the complete local gate remains `npm run check`.
+- The M5 reveal/scoring/results RPC/UI boundary is documented in `docs/m5-reveal-results.md`; its provider migration is `supabase/migrations/0006_m5_reveal_results.sql` and the complete local gate remains `npm run check`.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

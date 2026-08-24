@@ -218,7 +218,10 @@ export type Database = {
             | "letter.reshuffle"
             | "letter.accept"
             | "answer.update_draft"
-            | "answer.submit";
+            | "answer.submit"
+            | "round.reveal"
+            | "reveal.next_category"
+            | "round.next";
           fingerprint: string;
           room_id: string | null;
           result: Json;
@@ -234,7 +237,10 @@ export type Database = {
             | "letter.reshuffle"
             | "letter.accept"
             | "answer.update_draft"
-            | "answer.submit";
+            | "answer.submit"
+            | "round.reveal"
+            | "reveal.next_category"
+            | "round.next";
           fingerprint: string;
           room_id?: string | null;
           result: Json;
@@ -315,6 +321,34 @@ export type Database = {
         Returns: Json;
       };
       answer_submit: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          expected_round_number: number;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      round_reveal: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          expected_round_number: number;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      reveal_next_category: {
+        Args: {
+          target_room_id: string;
+          expected_version: number;
+          expected_round_number: number;
+          expected_reveal_index: number;
+          p_idempotency_key: string;
+        };
+        Returns: Json;
+      };
+      round_next: {
         Args: {
           target_room_id: string;
           expected_version: number;

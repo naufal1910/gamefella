@@ -54,7 +54,9 @@ const unavailable = (): RoomMutationResponse => ({
 export const parseRoomMutationResponse = (
   data: unknown,
   error: unknown | null = null,
-  expectedState: SanitizedSnapshot["state"] = "lobby",
+  expectedState:
+    | SanitizedSnapshot["state"]
+    | readonly SanitizedSnapshot["state"][] = "lobby",
 ): RoomMutationResponse => {
   if (error !== null || data === null) {
     return unavailable();
@@ -76,11 +78,14 @@ export const parseRoomMutationResponse = (
     return unavailable();
   }
   const snapshot = parseSanitizedSnapshot(record.snapshot);
+  const expectedStates = Array.isArray(expectedState)
+    ? expectedState
+    : [expectedState];
   const actorPlayerId =
     typeof record.actorPlayerId === "string" && isUuid(record.actorPlayerId)
       ? asPlayerId(record.actorPlayerId)
       : null;
-  if (snapshot === null || snapshot.state !== expectedState) {
+  if (snapshot === null || !expectedStates.includes(snapshot.state)) {
     return unavailable();
   }
   return {

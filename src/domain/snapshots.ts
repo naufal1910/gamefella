@@ -270,14 +270,33 @@ const answerForCategory = (
   return answer;
 };
 
+const utf8Encoder = new TextEncoder();
+
+const compareUtf8 = (left: string, right: string): number => {
+  const leftBytes = utf8Encoder.encode(left);
+  const rightBytes = utf8Encoder.encode(right);
+  const length = Math.min(leftBytes.length, rightBytes.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = (leftBytes[index] ?? 0) - (rightBytes[index] ?? 0);
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return leftBytes.length - rightBytes.length;
+};
+
 const revealGroups = (
   round: Round,
   category: Category,
+  players: readonly Player[],
 ): AnswerGroupSnapshot[] => {
   const groups = new Map<
     string,
     { displayValue: string; playerIds: PlayerId[] }
   >();
+  const joinedOrder = new Map(
+    players.map((player) => [String(player.id), player.joinedOrder]),
+  );
   for (const submission of round.submissions) {
     if (submission.status !== "submitted") {
       continue;
@@ -293,17 +312,31 @@ const revealGroups = (
         playerIds: [submission.playerId],
       });
     } else {
+      if (compareUtf8(answer.rawValue, group.displayValue) < 0) {
+        group.displayValue = answer.rawValue;
+      }
       group.playerIds.push(submission.playerId);
     }
   }
 
-  return [...groups.entries()].map(([normalizedValue, group]) => ({
-    displayValue: group.displayValue,
-    normalizedValue,
-    playerIds: group.playerIds,
-    count: group.playerIds.length,
-    score: group.playerIds.length > 1 ? 100 : 50,
-  }));
+  return [...groups.entries()]
+    .sort(([left], [right]) => compareUtf8(left, right))
+    .map(([normalizedValue, group]) => ({
+      displayValue: group.displayValue,
+      normalizedValue,
+      playerIds: [...group.playerIds].sort(
+        (left, right) =>
+          (joinedOrder.get(String(left)) ?? Number.MAX_SAFE_INTEGER) -
+            (joinedOrder.get(String(right)) ?? Number.MAX_SAFE_INTEGER) ||
+          (String(left) < String(right)
+            ? -1
+            : String(left) > String(right)
+              ? 1
+              : 0),
+      ),
+      count: group.playerIds.length,
+      score: group.playerIds.length > 1 ? 100 : 50,
+    }));
 };
 
 const roundScoreSnapshots = (room: Room, round: Round): RoundScoreSnapshot[] =>
@@ -400,7 +433,7 @@ export const toSanitizedSnapshot = (
           sortOrder: category.sortOrder,
           index,
         },
-        groups: revealGroups(round, category),
+        groups: revealGroups(round, category, room.players),
         categoryScores: room.players.map((player) => ({
           playerId: player.id,
           score: scores[String(player.id)] ?? 0,
