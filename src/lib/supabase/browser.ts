@@ -12,7 +12,11 @@ export const createBrowserSupabaseClient = (): BrowserSupabaseClient => {
   if (browserClient !== undefined) {
     return browserClient;
   }
-  const { url, publishableKey } = getPublicSupabaseEnv();
+  const { url, publishableKey } = getPublicSupabaseEnv({
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+  });
   browserClient = createBrowserClient<Database>(url, publishableKey);
   return browserClient;
 };
