@@ -82,6 +82,11 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
       where room_id = '${roomId}' and auth_user_id = '${actorId(1)}';
       ${setActor(1)}
     `);
+    await database.query<ResultRow>(`
+      select public.room_set_connection_context(
+        '${roomId}', 'reconnect-tab', true, 'reconnecting'
+      ) as result
+    `);
     const before = await database.query<{ version: number }>(
       `select version from public.rooms where id = '${roomId}'`,
     );
@@ -105,7 +110,7 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
     });
     expect(restoredResult.snapshot.players[0]).toMatchObject({
       isHost: true,
-      connectionStatus: "online",
+      connectionStatus: "reconnecting",
     });
     expect(restoredResult.snapshot.room.version).toBe(before.rows[0]?.version);
     expect(JSON.stringify(restoredResult)).not.toContain("auth_user_id");

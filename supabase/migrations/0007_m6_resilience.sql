@@ -678,8 +678,44 @@ begin
     return public.m6_failure('SESSION_LOST');
   end if;
 
+  delete from public.room_connection_contexts
+  where room_id = room_row.id
+    and auth_user_id = actor_id
+    and expires_at <= now();
   update public.players
-  set connection_status = 'online', last_seen_at = now(), grace_until = null
+  set connection_status = case
+        when exists (
+          select 1 from public.room_connection_contexts context
+          where context.room_id = room_row.id
+            and context.auth_user_id = actor_id
+            and context.expires_at > now()
+            and context.connection_status = 'online'
+        ) then 'online'::public.connection_status
+        when exists (
+          select 1 from public.room_connection_contexts context
+          where context.room_id = room_row.id
+            and context.auth_user_id = actor_id
+            and context.expires_at > now()
+        ) then 'reconnecting'::public.connection_status
+        else 'offline'::public.connection_status
+      end,
+      last_seen_at = now(),
+      grace_until = case
+        when exists (
+          select 1 from public.room_connection_contexts context
+          where context.room_id = room_row.id
+            and context.auth_user_id = actor_id
+            and context.expires_at > now()
+            and context.connection_status = 'online'
+        ) then null
+        when exists (
+          select 1 from public.room_connection_contexts context
+          where context.room_id = room_row.id
+            and context.auth_user_id = actor_id
+            and context.expires_at > now()
+        ) then now() + interval '5 minutes'
+        else null
+      end
   where id = actor_player.id;
 
   sync_result := public.room_sync(room_row.id);

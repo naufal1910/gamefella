@@ -340,9 +340,7 @@ export function Launcher() {
           return null;
         }
         if (parsed.ok && parsed.kind === "snapshot") {
-          if (acceptAuthoritativeSnapshot(roomId, parsed)) {
-            setConnection("online");
-          }
+          acceptAuthoritativeSnapshot(roomId, parsed);
         } else if (parsed.ok && parsed.kind === "not_found") {
           sessionStorage.removeItem("gamefella.roomId");
           sessionStorage.removeItem("gamefella.playerId");
@@ -506,7 +504,6 @@ export function Launcher() {
               return;
             }
             if (nextStatus === "SUBSCRIBED") {
-              recoveryBackoff.reset();
               const trackingAttempt = attemptGuard.begin();
               connectionContextStatusRef.current = "reconnecting";
               void realtime.trackConnectionStatus("online").then((tracked) => {
@@ -517,6 +514,7 @@ export function Launcher() {
                   return;
                 }
                 if (tracked === "ok") {
+                  recoveryBackoff.reset();
                   connectionContextStatusRef.current = "online";
                   setConnection("online");
                   void requestRoomReconnect(roomId).then(() =>
@@ -686,7 +684,6 @@ export function Launcher() {
     }
     setFlow("launcher");
     setFormError(null);
-    setConnection("online");
     void realtimeRef.current?.publishInvalidation(
       response.snapshot.room.version,
     );
