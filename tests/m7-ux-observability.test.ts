@@ -97,11 +97,37 @@ describe("M7 operational logging allowlist", () => {
       player_id: PLAYER_ID,
       room_version_before: 7,
       room_version_after: 8,
-      state_before: "answering",
+      state_before: null,
       state_after: "answering",
       error_code: "SERVICE_UNAVAILABLE",
     });
     expect(JSON.stringify(record)).not.toContain(answerText);
     expect(JSON.stringify(record)).not.toContain(providerMessage);
+  });
+
+  it("does not invent a prior state from the command name", () => {
+    console.info = vi.fn((line: string) => capturedLogs.push(line));
+
+    logOperationalCommand(
+      { type: "game.start", roomId: ROOM_ID, expectedVersion: 7 },
+      {
+        ok: false,
+        roomId: ROOM_ID,
+        error: { code: "INVALID_STATE" },
+        snapshot: { room: { version: 8 }, state: "answering" },
+      },
+      Date.now(),
+    );
+
+    const record = JSON.parse(capturedLogs[0] ?? "null") as Record<
+      string,
+      unknown
+    >;
+    expect(record).toMatchObject({
+      command: "game.start",
+      state_before: null,
+      state_after: "answering",
+      error_code: "INVALID_STATE",
+    });
   });
 });

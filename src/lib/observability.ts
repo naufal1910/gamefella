@@ -47,21 +47,6 @@ const ROOM_STATES = new Set([
   "expired",
 ]);
 
-const EXPECTED_STATE: Readonly<Record<string, string | null>> = {
-  "room.create": null,
-  "room.join": "lobby",
-  "game.start": "lobby",
-  "letter.reshuffle": "letter_selection",
-  "letter.accept": "letter_selection",
-  "answer.update_draft": "answering",
-  "answer.submit": "answering",
-  "round.reveal": "answering",
-  "reveal.next_category": "reveal",
-  "round.next": "round_result",
-  "session.reconnect": null,
-  "room.sync": null,
-};
-
 const safeId = (value: unknown): string | undefined =>
   typeof value === "string" && UUID_PATTERN.test(value) ? value : undefined;
 
@@ -112,7 +97,7 @@ export const logOperationalCommand = (
     player_id: safeId(parsedResult?.actorPlayerId) ?? null,
     room_version_before: safeVersion(command.expectedVersion),
     room_version_after: safeVersion(room?.version),
-    state_before: EXPECTED_STATE[commandName] ?? null,
+    state_before: null,
     state_after: safeState(snapshot?.state),
     error_code: null,
     duration_ms: duration,
