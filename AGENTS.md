@@ -22,6 +22,7 @@ When updating this file, preserve this bar for all agents and keep entries conci
 - The M5 reveal/scoring/results RPC/UI boundary is documented in `docs/m5-reveal-results.md`; its provider migration is `supabase/migrations/0006_m5_reveal_results.sql` and the complete local gate remains `npm run check`.
 - The M6 realtime resilience, reconnect, rate-limit, and bounded cleanup boundary is documented in `docs/m6-resilience.md`; its provider migration is `supabase/migrations/0007_m6_resilience.sql` and the complete local gate remains `npm run check`.
 - The M7 UX/accessibility/localization/observability boundary is documented in `docs/m7-ux-accessibility-observability.md`; the complete local gate remains `npm run check`.
+- M8 local evidence and controlled-rollout exceptions are recorded in `docs/m8-release-validation.md`; do not treat local-only, hosted-browser, or human-playtest gaps as passing.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
