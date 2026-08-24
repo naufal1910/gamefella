@@ -43,109 +43,114 @@ const ERROR_DETAILS: Record<
   Omit<ClientSafeDomainError, "code">
 > = {
   UNAUTHENTICATED: {
-    message: "Your anonymous session is not available. Start or join again.",
+    message: "Sesi anonim Anda tidak tersedia. Mulai atau gabung lagi.",
     retryable: false,
   },
   ROOM_NOT_FOUND: {
-    message: "That room could not be found.",
+    message: "Ruang itu tidak ditemukan.",
     retryable: false,
   },
-  ROOM_FULL: { message: "That room is full.", retryable: false },
+  ROOM_FULL: { message: "Ruang itu sudah penuh.", retryable: false },
   ROOM_EXPIRED: {
-    message: "That room has expired. Create or join another room.",
+    message: "Ruang itu sudah kedaluwarsa. Buat atau gabung ke ruang lain.",
     retryable: false,
   },
-  ROOM_CLOSED: { message: "That room is closed.", retryable: false },
+  ROOM_CLOSED: { message: "Ruang itu sudah ditutup.", retryable: false },
   GAME_ALREADY_STARTED: {
-    message: "This game has already started and cannot accept new players.",
+    message:
+      "Permainan ini sudah dimulai dan tidak dapat menerima pemain baru.",
     retryable: false,
   },
   NOT_ROOM_MEMBER: {
-    message: "You are not a member of this room.",
+    message: "Anda bukan anggota ruang ini.",
     retryable: false,
   },
-  NOT_HOST: { message: "Only the Game Master can do that.", retryable: false },
+  NOT_HOST: {
+    message: "Hanya Pengelola permainan yang dapat melakukan tindakan itu.",
+    retryable: false,
+  },
   INVALID_STATE: {
-    message: "That action is not available right now.",
+    message: "Tindakan itu belum tersedia sekarang.",
     retryable: false,
   },
   STALE_STATE: {
-    message: "This screen is out of date. Refresh the room and try again.",
+    message: "Tampilan ini sudah lama. Segarkan ruang lalu coba lagi.",
     retryable: true,
   },
   CURRENT_ROUND_MISMATCH: {
-    message: "This command targets an old round. Refresh the room.",
+    message: "Perintah ini menargetkan ronde lama. Segarkan ruang.",
     retryable: true,
   },
   PLAYER_NAME_TAKEN: {
-    message: "That display name is already in use in this room.",
+    message: "Nama tampilan itu sudah digunakan di ruang ini.",
     retryable: false,
   },
   PLAYER_ALREADY_IN_ROOM: {
-    message: "This anonymous session is already in the room.",
+    message: "Sesi anonim ini sudah berada di ruang tersebut.",
     retryable: false,
   },
   INVALID_PLAYER_NAME: {
-    message: "Display name must be 1–20 characters.",
+    message: "Nama tampilan harus terdiri dari 1–20 karakter.",
     retryable: false,
   },
   INVALID_CATEGORY: {
-    message: "Categories must be unique and 1–30 characters.",
+    message: "Kategori harus unik dan terdiri dari 1–30 karakter.",
     retryable: false,
   },
   INVALID_ROUND_COUNT: {
-    message: "Rounds must be between 1 and 10.",
+    message: "Jumlah ronde harus antara 1 dan 10.",
     retryable: false,
   },
   MIN_PLAYERS_REQUIRED: {
-    message: "At least two players are required to start.",
+    message: "Minimal dua pemain diperlukan untuk mulai.",
     retryable: false,
   },
   INVALID_ANSWER: {
-    message: "Each answer must be plain text of at most 80 characters.",
+    message:
+      "Setiap jawaban harus berupa teks biasa dengan maksimal 80 karakter.",
     retryable: false,
   },
   SUBMISSION_LOCKED: {
-    message: "This submission is already final or the round is revealed.",
+    message: "Jawaban ini sudah final atau ronde sudah dibuka.",
     retryable: false,
   },
   ROUND_ALREADY_REVEALED: {
-    message: "This round has already been revealed.",
+    message: "Ronde ini sudah dibuka.",
     retryable: false,
   },
   LETTER_ALREADY_USED: {
-    message: "That letter was already accepted in this game.",
+    message: "Huruf itu sudah diterima dalam permainan ini.",
     retryable: false,
   },
   NO_ELIGIBLE_LETTER: {
     message:
-      "No eligible letter is available. Try again after configuration is refreshed.",
+      "Tidak ada huruf yang tersedia. Coba lagi setelah konfigurasi diperbarui.",
     retryable: true,
   },
   INVALID_ROOM_CODE: {
     message:
-      "Room codes are six uppercase letters or numbers (excluding I, O, 0, and 1).",
+      "Kode ruang terdiri dari enam huruf besar atau angka (tanpa I, O, 0, dan 1).",
     retryable: false,
   },
   IDEMPOTENCY_KEY_REUSED: {
-    message: "That retry key was already used for a different command.",
+    message: "Kunci percobaan ulang itu sudah digunakan untuk perintah lain.",
     retryable: false,
   },
   SESSION_LOST: {
-    message: "Your anonymous session was lost. Create or join a room again.",
+    message: "Sesi anonim Anda hilang. Buat atau gabung ke ruang lagi.",
     retryable: false,
   },
   RATE_LIMITED: {
-    message: "Too many requests. Try again shortly.",
+    message: "Terlalu banyak permintaan. Coba lagi sebentar.",
     retryable: true,
   },
   SERVICE_UNAVAILABLE: {
-    message: "The game service is temporarily unavailable. Try again.",
+    message: "Layanan permainan sedang tidak tersedia. Coba lagi.",
     retryable: true,
   },
-  INVALID_COMMAND: { message: "That command is invalid.", retryable: false },
+  INVALID_COMMAND: { message: "Perintah itu tidak valid.", retryable: false },
   NOT_IMPLEMENTED: {
-    message: "Game start will be available in the next milestone.",
+    message: "Mulai permainan akan tersedia pada tahap berikutnya.",
     retryable: false,
   },
 };

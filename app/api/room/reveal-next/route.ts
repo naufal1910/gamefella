@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { AdvanceRevealCommand } from "@/src/domain/commands";
 import { clientSafeError } from "@/src/domain/errors";
 import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
+import { withOperationalLog } from "@/src/lib/observability";
 import {
   executeAdvanceReveal,
   type RoomMutationResponse,
@@ -88,7 +89,9 @@ export async function POST(request: Request) {
       expectedVersion: body.expectedVersion,
       payload: { expectedRevealIndex: body.expectedRevealIndex },
     };
-    const response = await executeAdvanceReveal(client, command);
+    const response = await withOperationalLog(command, () =>
+      executeAdvanceReveal(client, command),
+    );
     return NextResponse.json(response, { status: statusFor(response) });
   } catch {
     const response: RoomMutationResponse = {

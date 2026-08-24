@@ -6,6 +6,7 @@
   color-scheme: light;
   background: #f8fafc;
   color: #0f172a;
+  overflow-x: hidden;
 }
 
 * {
@@ -15,13 +16,42 @@
 body {
   margin: 0;
   min-width: 320px;
+  overflow-x: hidden;
   background: #f8fafc;
   font-family: Arial, Helvetica, sans-serif;
 }
 
 button,
-a {
+a,
+input,
+textarea,
+select {
   min-height: 44px;
+}
+
+button,
+a {
+  touch-action: manipulation;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 3px solid #4338ca;
+  outline-offset: 3px;
+}
+
+input,
+textarea,
+select {
+  scroll-margin-bottom: 12rem;
+}
+
+.safe-text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 @media (prefers-reduced-motion: reduce) {

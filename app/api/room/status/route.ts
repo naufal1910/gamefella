@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
 import { clientSafeError } from "@/src/domain/errors";
+import {
+  logOperationalCommand,
+  type OperationalCommand,
+} from "@/src/lib/observability";
 import { getAuthenticatedAnonymousActor } from "@/src/lib/supabase/actor";
 import { createServerSupabaseClient } from "@/src/lib/supabase/server";
 
@@ -57,9 +61,21 @@ export async function POST(request: Request) {
     );
   }
 
+  const startedAt = Date.now();
+  const operationalCommand: OperationalCommand = {
+    command: "room.status",
+    roomId: payload.roomId,
+    expectedVersion: null,
+  };
+
   try {
     const client = await createServerSupabaseClient();
     if ((await getAuthenticatedAnonymousActor(client)) === null) {
+      logOperationalCommand(
+        operationalCommand,
+        { ok: false, error: { code: "UNAUTHENTICATED" } },
+        startedAt,
+      );
       return NextResponse.json(
         { ok: false, error: clientSafeError("UNAUTHENTICATED") },
         { status: 401 },
@@ -92,19 +108,22 @@ export async function POST(request: Request) {
                 : code === "INVALID_COMMAND"
                   ? { code: "INVALID_COMMAND" as const, status: 400 }
                   : { code: "NOT_ROOM_MEMBER" as const, status: 400 };
-      return NextResponse.json(
-        {
-          ok: false,
-          error: clientSafeError(mapped.code),
-        },
-        { status: mapped.status },
-      );
+      const response = {
+        ok: false as const,
+        error: clientSafeError(mapped.code),
+      };
+      logOperationalCommand(operationalCommand, response, startedAt);
+      return NextResponse.json(response, { status: mapped.status });
     }
-    return NextResponse.json({ ok: true });
+    const response = { ok: true as const };
+    logOperationalCommand(operationalCommand, response, startedAt);
+    return NextResponse.json(response);
   } catch {
-    return NextResponse.json(
-      { ok: false, error: clientSafeError("SERVICE_UNAVAILABLE") },
-      { status: 503 },
-    );
+    const response = {
+      ok: false as const,
+      error: clientSafeError("SERVICE_UNAVAILABLE"),
+    };
+    logOperationalCommand(operationalCommand, response, startedAt);
+    return NextResponse.json(response, { status: 503 });
   }
 }

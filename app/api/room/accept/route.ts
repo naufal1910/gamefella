@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { AcceptLetterCommand } from "@/src/domain/commands";
 import { clientSafeError } from "@/src/domain/errors";
 import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
+import { withOperationalLog } from "@/src/lib/observability";
 import {
   executeLetterAccept,
   type RoomMutationResponse,
@@ -84,7 +85,9 @@ export async function POST(request: Request) {
       expectedVersion: body.expectedVersion,
       payload: { expectedCandidateLetter: body.expectedCandidateLetter },
     };
-    const response = await executeLetterAccept(client, command);
+    const response = await withOperationalLog(command, () =>
+      executeLetterAccept(client, command),
+    );
     return NextResponse.json(response, { status: statusFor(response) });
   } catch {
     const response: RoomMutationResponse = {

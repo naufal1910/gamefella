@@ -111,7 +111,7 @@ describe("typed room.sync seam", () => {
       ok: false,
       error: {
         code: "SERVICE_UNAVAILABLE",
-        message: "The game service is temporarily unavailable. Try again.",
+        message: "Layanan permainan sedang tidak tersedia. Coba lagi.",
         retryable: true,
       },
     });
