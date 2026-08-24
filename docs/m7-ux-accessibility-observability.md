@@ -14,7 +14,9 @@ without changing server authority.
 
 Server operational logs are one JSON line containing only the allow-listed room
 or player identifier, command, version/state before and after, stable error
-code, and duration. The logger does not accept or serialize request bodies,
+code, and duration. Prior version/state fields are `null` unless an
+authoritative prior value was observed; client expectations are never reported
+as observed state. The logger does not accept or serialize request bodies,
 provider errors, answers, display names, tokens, or credentials. M7 adds no
 analytics vendor, tracking SDK, persistent identity, dashboard, or external
 analytics transmission; local/preview operational logs are sufficient.

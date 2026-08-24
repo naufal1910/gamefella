@@ -16,18 +16,18 @@ export default async function HomePage({
   return (
     <main className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden px-3 py-4 sm:items-center sm:px-6 sm:py-10">
       <Launcher
-        fixture={fixture}
-        initialSessionStatus={
-          loading
-            ? { kind: "loading" }
-            : browserFlowFixture
-              ? {
-                  kind: "ready",
+        {...(fixture === undefined ? {} : { fixture })}
+        {...(loading
+          ? { initialSessionStatus: { kind: "loading" as const } }
+          : browserFlowFixture
+            ? {
+                initialSessionStatus: {
+                  kind: "ready" as const,
                   userId: "browser-flow-user",
                   sessionId: "browser-flow-session",
-                }
-              : undefined
-        }
+                },
+              }
+            : {})}
         browserFlowFixture={browserFlowFixture}
       />
     </main>
