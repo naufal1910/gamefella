@@ -88,6 +88,10 @@ type LobbyState = {
   readonly snapshot: SanitizedSnapshot;
 };
 
+export type LauncherFixture = LobbyState & {
+  readonly connection?: Connection;
+};
+
 const randomKey = (): string => {
   try {
     return crypto.randomUUID();
@@ -166,12 +170,21 @@ function AnswerInput({
   );
 }
 
-export function Launcher() {
-  const [status, setStatus] = useState<AnonymousSessionResult>(initialStatus);
+export function Launcher({
+  fixture,
+  initialSessionStatus = initialStatus,
+}: {
+  readonly fixture?: LauncherFixture;
+  readonly initialSessionStatus?: AnonymousSessionResult;
+}) {
+  const [status, setStatus] =
+    useState<AnonymousSessionResult>(initialSessionStatus);
   const [client, setClient] = useState<BrowserSupabaseClient | null>(null);
   const [flow, setFlow] = useState<Flow>("launcher");
-  const [lobby, setLobby] = useState<LobbyState | null>(null);
-  const [connection, setConnection] = useState<Connection>("offline");
+  const [lobby, setLobby] = useState<LobbyState | null>(fixture ?? null);
+  const [connection, setConnection] = useState<Connection>(
+    fixture?.connection ?? "offline",
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [createName, setCreateName] = useState("");
   const [rounds, setRounds] = useState(String(DEFAULT_ROUNDS));
@@ -208,6 +221,7 @@ export function Launcher() {
   const [revealConfirmOpen, setRevealConfirmOpen] = useState(false);
   const revealTriggerRef = useRef<HTMLButtonElement | null>(null);
   const revealCancelRef = useRef<HTMLButtonElement | null>(null);
+  const revealDialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (client === null) {
@@ -231,6 +245,26 @@ export function Launcher() {
       if (event.key === "Escape") {
         event.preventDefault();
         setRevealConfirmOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") {
+        return;
+      }
+      const controls = revealDialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (controls === undefined || controls.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
@@ -1654,6 +1688,7 @@ export function Launcher() {
 
         {revealConfirmOpen && amHost && (
           <div
+            ref={revealDialogRef}
             className="mt-4 rounded-xl border-2 border-rose-300 bg-rose-50 p-4"
             role="dialog"
             aria-modal="true"

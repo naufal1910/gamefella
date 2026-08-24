@@ -12,14 +12,16 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "test:unit": "vitest run tests/letters.test.ts tests/leaderboard.test.ts tests/room-code.test.ts tests/auth-session.test.ts tests/room-sync.test.ts tests/realtime.test.ts",
     "test:integration": "vitest run tests/state-machine.integration.test.ts tests/reconnect-expiry.integration.test.ts tests/app.integration.test.ts tests/m1-foundation.test.ts",
     "security": "node scripts/check-client-secrets.mjs && vitest run tests/security.test.ts tests/privacy.test.ts tests/schema-rls.test.ts",
     "security:bundle": "node scripts/check-client-secrets.mjs --built",
-    "check": "npm run format:check && npm run typecheck && npm run lint && npm test && npm run security && npm run build && npm run security:bundle"
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm test && npm run test:browser && npm run security && npm run build && npm run security:bundle"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.6",
+    "@playwright/test": "^1.62.1",
     "@types/node": "^22.15.30",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
