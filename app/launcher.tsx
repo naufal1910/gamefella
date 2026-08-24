@@ -473,7 +473,6 @@ export function Launcher() {
           void persistConnectionStatus(roomId, "reconnecting");
         } else if (nextStatus === "CLOSED") {
           setConnection("offline");
-          void persistConnectionStatus(roomId, "offline");
         } else if (
           nextStatus === "presence_sync" ||
           nextStatus === "presence_join"
@@ -488,8 +487,6 @@ export function Launcher() {
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
       }
-      void realtime.trackConnectionStatus("offline");
-      void persistConnectionStatus(roomId, "offline", true);
       void client.removeChannel(realtime.channel);
     };
   }, [
@@ -579,11 +576,17 @@ export function Launcher() {
   };
 
   const postMutation = useCallback(
-    async (url: string, body: unknown, roomId?: string) =>
+    async (
+      url: string,
+      body: unknown,
+      roomId?: string,
+      recover?: () => Promise<unknown | null>,
+    ) =>
       requestRoomMutation({
         url,
         body,
         ...(roomId === undefined ? {} : { roomId, resync: syncRoom }),
+        ...(recover === undefined ? {} : { recover }),
       }),
     [syncRoom],
   );
@@ -608,10 +611,24 @@ export function Launcher() {
         randomKey,
       );
       createCommandRef.current = identity;
-      const result = await postMutation("/api/room/create", {
-        ...payload,
-        idempotencyKey: identity.key,
-      });
+      const recover = async () => {
+        const response = await fetch("/api/room/recover", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            commandType: "room.create",
+            idempotencyKey: identity.key,
+          }),
+        });
+        const data = (await response.json()) as { result?: unknown };
+        return data.result ?? null;
+      };
+      const result = await postMutation(
+        "/api/room/create",
+        { ...payload, idempotencyKey: identity.key },
+        undefined,
+        recover,
+      );
       const parsed = parseRoomMutationResponse(result.data);
       if (isDefinitiveMutationResponse(parsed)) {
         createCommandRef.current = null;
@@ -640,10 +657,24 @@ export function Launcher() {
         randomKey,
       );
       joinCommandRef.current = identity;
-      const result = await postMutation("/api/room/join", {
-        ...payload,
-        idempotencyKey: identity.key,
-      });
+      const recover = async () => {
+        const response = await fetch("/api/room/recover", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            commandType: "room.join",
+            idempotencyKey: identity.key,
+          }),
+        });
+        const data = (await response.json()) as { result?: unknown };
+        return data.result ?? null;
+      };
+      const result = await postMutation(
+        "/api/room/join",
+        { ...payload, idempotencyKey: identity.key },
+        undefined,
+        recover,
+      );
       const parsed = parseRoomMutationResponse(result.data);
       if (isDefinitiveMutationResponse(parsed)) {
         joinCommandRef.current = null;

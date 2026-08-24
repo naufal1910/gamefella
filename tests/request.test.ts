@@ -47,18 +47,40 @@ describe("uncertain room command transport", () => {
     expect(resync).toHaveBeenCalledOnce();
   });
 
-  it("does not retry an uncertain discovery command without a room authority", async () => {
+  it("checks a discovery receipt before retrying with the same body", async () => {
+    const bodies: string[] = [];
+    const fetchImpl = vi.fn(async (_input, init) => {
+      bodies.push(String(init?.body));
+      if (bodies.length === 1) throw new Error("offline");
+      return response({ ok: true });
+    });
+    const recover = vi.fn(async () => null);
+
+    await requestRoomMutation({
+      url: "/api/room/create",
+      body: { idempotencyKey: "create-key" },
+      recover,
+      fetchImpl,
+    });
+    expect(recover).toHaveBeenCalledOnce();
+    expect(bodies).toEqual([
+      '{"idempotencyKey":"create-key"}',
+      '{"idempotencyKey":"create-key"}',
+    ]);
+  });
+
+  it("returns a recovered discovery receipt without retrying", async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error("offline");
     });
-
-    await expect(
-      requestRoomMutation({
-        url: "/api/room/create",
-        body: { idempotencyKey: "create-key" },
-        fetchImpl,
-      }),
-    ).rejects.toThrow("offline");
+    const recovered = { ok: true, roomId: "room-1" };
+    const result = await requestRoomMutation({
+      url: "/api/room/join",
+      body: { idempotencyKey: "join-key" },
+      recover: async () => recovered,
+      fetchImpl,
+    });
+    expect(result.data).toBe(recovered);
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 });

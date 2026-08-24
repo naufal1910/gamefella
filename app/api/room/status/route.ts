@@ -55,16 +55,20 @@ export async function POST(request: Request) {
       target_room_id: payload.roomId.trim(),
       next_status: payload.status as (typeof statuses)[number],
     });
-    if (error !== null || data !== true) {
+    const result = data as { ok?: boolean; error?: { code?: string } } | null;
+    if (error !== null || result?.ok !== true) {
+      const expired = error === null && result?.error?.code === "ROOM_EXPIRED";
       return NextResponse.json(
         {
           ok: false,
           error:
-            error === null
-              ? clientSafeError("NOT_ROOM_MEMBER")
-              : clientSafeError("SERVICE_UNAVAILABLE"),
+            error !== null
+              ? clientSafeError("SERVICE_UNAVAILABLE")
+              : expired
+                ? clientSafeError("ROOM_EXPIRED")
+                : clientSafeError("NOT_ROOM_MEMBER"),
         },
-        { status: error === null ? 400 : 503 },
+        { status: error === null ? (expired ? 409 : 400) : 503 },
       );
     }
     return NextResponse.json({ ok: true });

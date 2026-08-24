@@ -11,6 +11,7 @@ export interface RoomMutationRequestOptions {
   /** A room id enables an authoritative check after an uncertain transport. */
   readonly roomId?: string;
   readonly resync?: (roomId: string) => Promise<RoomSyncResponse | null>;
+  readonly recover?: () => Promise<unknown | null>;
   readonly timeoutMs?: number;
   readonly fetchImpl?: RoomMutationFetch;
 }
@@ -57,13 +58,16 @@ export const requestRoomMutation = async (
       retriedAfterUncertainty: false,
     };
   } catch (firstError) {
-    if (options.roomId === undefined || options.resync === undefined) {
+    if (options.recover !== undefined) {
+      const recovered = await options.recover().catch(() => null);
+      if (recovered !== null) {
+        return { data: recovered, retriedAfterUncertainty: false };
+      }
+    } else if (options.roomId !== undefined && options.resync !== undefined) {
+      await options.resync(options.roomId).catch(() => null);
+    } else {
       throw firstError;
     }
-
-    // The result is intentionally not used as a state patch. It is a check of
-    // database authority before the idempotent retry or the eventual error.
-    await options.resync(options.roomId).catch(() => null);
     try {
       return {
         data: await requestOnce(options, fetchImpl),

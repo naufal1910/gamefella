@@ -150,6 +150,24 @@ begin
 end;
 $$;
 
+create or replace function public.room_recover_command(
+  p_idempotency_key text,
+  p_command_type text
+)
+returns jsonb
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select receipt.result
+  from public.room_command_receipts receipt
+  where receipt.auth_user_id = auth.uid()
+    and receipt.idempotency_key = p_idempotency_key
+    and receipt.command_type = p_command_type
+    and p_command_type in ('room.create', 'room.join');
+$$;
+
 create or replace function public.m6_release_rate_limit(
   actor_id uuid,
   bucket_name text
@@ -679,7 +697,7 @@ create or replace function public.room_set_connection_status(
   target_room_id uuid,
   next_status public.connection_status
 )
-returns boolean
+returns jsonb
 language plpgsql
 security definer
 set search_path = public
@@ -688,20 +706,26 @@ declare
   room_row public.rooms%rowtype;
 begin
   if auth.uid() is null or target_room_id is null or next_status is null then
-    return false;
+    return public.m6_failure('INVALID_COMMAND');
   end if;
   select * into room_row
   from public.rooms
   where id = target_room_id
   for update;
-  if not found or room_row.state in ('expired', 'closed') then
-    return false;
+  if not found then
+    return public.m6_failure('NOT_ROOM_MEMBER');
+  end if;
+  if room_row.state = 'expired' then
+    return public.m6_failure('ROOM_EXPIRED');
+  end if;
+  if room_row.state = 'closed' then
+    return public.m6_failure('ROOM_CLOSED');
   end if;
   if room_row.expires_at <= now() then
     update public.rooms
     set state = 'expired', expired_at = now(), updated_at = now(), version = version + 1
     where id = room_row.id and state not in ('expired', 'closed');
-    return false;
+    return public.m6_failure('ROOM_EXPIRED');
   end if;
   update public.players
   set connection_status = next_status,
@@ -712,7 +736,10 @@ begin
         else null
       end
   where room_id = target_room_id and auth_user_id = auth.uid();
-  return found;
+  if not found then
+    return public.m6_failure('NOT_ROOM_MEMBER');
+  end if;
+  return jsonb_build_object('ok', true);
 end;
 $$;
 
@@ -792,6 +819,8 @@ revoke all on function public.round_next(uuid, bigint, integer, text)
   from public, anon;
 revoke all on function public.room_reconnect(uuid, text)
   from public, anon, authenticated;
+revoke all on function public.room_recover_command(text, text)
+  from public, anon;
 revoke all on function public.room_set_connection_status(uuid, public.connection_status)
   from public, anon;
 revoke all on function public.cleanup_expired_rooms(integer)
@@ -816,6 +845,8 @@ grant execute on function public.reveal_next_category(uuid, bigint, integer, int
 grant execute on function public.round_next(uuid, bigint, integer, text)
   to authenticated;
 grant execute on function public.room_reconnect(uuid, text)
+  to authenticated;
+grant execute on function public.room_recover_command(text, text)
   to authenticated;
 grant execute on function public.room_set_connection_status(uuid, public.connection_status)
   to authenticated;

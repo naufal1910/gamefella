@@ -166,6 +166,10 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
       roomId: string;
       snapshot: { room: { code: string } };
     };
+    const recovered = await database.query<ResultRow>(`
+      select public.room_recover_command('m6-expiry', 'room.create') as result
+    `);
+    expect(recovered.rows[0]?.result).toEqual(created.rows[0]?.result);
 
     await database.exec(`
       update public.rooms
@@ -185,6 +189,13 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
     `);
     expect(
       (join.rows[0]?.result as { error: { code: string } }).error.code,
+    ).toBe("ROOM_EXPIRED");
+    await database.exec(setActor(3));
+    const status = await database.query<ResultRow>(`
+      select public.room_set_connection_status('${room.roomId}', 'offline') as result
+    `);
+    expect(
+      (status.rows[0]?.result as { error: { code: string } }).error.code,
     ).toBe("ROOM_EXPIRED");
     await database.exec(
       `update public.rooms set expired_at = now() - interval '2 hours' where id = '${room.roomId}'`,

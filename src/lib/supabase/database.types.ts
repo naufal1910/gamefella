@@ -265,7 +265,11 @@ export type Database = {
           target_room_id: string;
           next_status: Database["public"]["Enums"]["connection_status"];
         };
-        Returns: boolean;
+        Returns: Json;
+      };
+      room_recover_command: {
+        Args: { p_idempotency_key: string; p_command_type: string };
+        Returns: Json;
       };
       room_reconnect: {
         Args: { target_room_id: string; p_idempotency_key: string };
