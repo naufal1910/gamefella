@@ -95,7 +95,7 @@ export const logOperationalCommand = (
     command: commandName,
     room_id: safeId(command.roomId) ?? safeId(parsedResult?.roomId) ?? null,
     player_id: safeId(parsedResult?.actorPlayerId) ?? null,
-    room_version_before: safeVersion(command.expectedVersion),
+    room_version_before: null,
     room_version_after: safeVersion(room?.version),
     state_before: null,
     state_after: safeState(snapshot?.state),

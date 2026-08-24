@@ -94,7 +94,7 @@ describe("M7 operational logging allowlist", () => {
       command: "answer.update_draft",
       room_id: ROOM_ID,
       player_id: PLAYER_ID,
-      room_version_before: 7,
+      room_version_before: null,
       room_version_after: 8,
       state_before: null,
       state_after: "answering",
@@ -104,16 +104,16 @@ describe("M7 operational logging allowlist", () => {
     expect(JSON.stringify(record)).not.toContain(providerMessage);
   });
 
-  it("does not invent a prior state from the command name", () => {
+  it("does not invent prior state or version from command input", () => {
     console.info = vi.fn((line: string) => capturedLogs.push(line));
 
     logOperationalCommand(
-      { type: "game.start", roomId: ROOM_ID, expectedVersion: 7 },
+      { type: "game.start", roomId: ROOM_ID, expectedVersion: 4 },
       {
         ok: false,
         roomId: ROOM_ID,
-        error: { code: "INVALID_STATE" },
-        snapshot: { room: { version: 8 }, state: "answering" },
+        error: { code: "STALE_STATE" },
+        snapshot: { room: { version: 5 }, state: "answering" },
       },
       Date.now(),
     );
@@ -124,9 +124,11 @@ describe("M7 operational logging allowlist", () => {
     >;
     expect(record).toMatchObject({
       command: "game.start",
+      room_version_before: null,
+      room_version_after: 5,
       state_before: null,
       state_after: "answering",
-      error_code: "INVALID_STATE",
+      error_code: "STALE_STATE",
     });
   });
 });
