@@ -164,13 +164,13 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
     `);
     const roomId = (created.rows[0]?.result as { roomId: string }).roomId;
     await database.query<ResultRow>(`
-      select public.room_set_connection_context('${roomId}', 'tab-a', true) as result
+      select public.room_set_connection_context('${roomId}', 'tab-a', true, 'online') as result
     `);
     await database.query<ResultRow>(`
-      select public.room_set_connection_context('${roomId}', 'tab-b', true) as result
+      select public.room_set_connection_context('${roomId}', 'tab-b', true, 'online') as result
     `);
     const firstClose = await database.query<ResultRow>(`
-      select public.room_set_connection_context('${roomId}', 'tab-a', false) as result
+      select public.room_set_connection_context('${roomId}', 'tab-a', false, 'offline') as result
     `);
     expect(firstClose.rows[0]?.result).toMatchObject({ activeContexts: 1 });
     const stillOnline = await database.query<{ status: string }>(`
@@ -179,7 +179,7 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
     `);
     expect(stillOnline.rows[0]?.status).toBe("online");
     const finalClose = await database.query<ResultRow>(`
-      select public.room_set_connection_context('${roomId}', 'tab-b', false) as result
+      select public.room_set_connection_context('${roomId}', 'tab-b', false, 'offline') as result
     `);
     expect(finalClose.rows[0]?.result).toMatchObject({ activeContexts: 0 });
     const offline = await database.query<{ status: string }>(`
@@ -187,6 +187,24 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
       where room_id = '${roomId}' and auth_user_id = '${actorId(5)}'
     `);
     expect(offline.rows[0]?.status).toBe("offline");
+
+    await database.query<ResultRow>(`
+      select public.room_set_connection_context('${roomId}', 'crashed', true, 'online') as result
+    `);
+    await database.exec(`
+      update public.room_connection_contexts
+      set expires_at = now() - interval '1 second'
+      where room_id = '${roomId}' and context_id = 'crashed'
+    `);
+    const cleaned = await database.query<ResultRow>(`
+      select public.cleanup_connection_contexts(1) as result
+    `);
+    expect(cleaned.rows[0]?.result).toEqual({ cleanedPlayers: 1 });
+    const afterCrash = await database.query<{ status: string }>(`
+      select connection_status as status from public.players
+      where room_id = '${roomId}' and auth_user_id = '${actorId(5)}'
+    `);
+    expect(afterCrash.rows[0]?.status).toBe("offline");
   });
 
   it("marks expired rooms authoritatively and performs bounded repeatable cleanup", async () => {

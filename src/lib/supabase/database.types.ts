@@ -272,6 +272,7 @@ export type Database = {
           target_room_id: string;
           target_context_id: string;
           context_active: boolean;
+          next_status: Database["public"]["Enums"]["connection_status"];
         };
         Returns: Json;
       };
@@ -284,6 +285,10 @@ export type Database = {
         Returns: Json;
       };
       cleanup_expired_rooms: {
+        Args: { batch_size?: number };
+        Returns: Json;
+      };
+      cleanup_connection_contexts: {
         Args: { batch_size?: number };
         Returns: Json;
       };

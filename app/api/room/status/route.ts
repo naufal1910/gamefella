@@ -71,6 +71,7 @@ export async function POST(request: Request) {
             target_room_id: payload.roomId.trim(),
             target_context_id: payload.contextId,
             context_active: payload.contextActive as boolean,
+            next_status: payload.status as (typeof statuses)[number],
           })
         : await client.rpc("room_set_connection_status", {
             target_room_id: payload.roomId.trim(),

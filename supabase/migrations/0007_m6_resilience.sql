@@ -82,7 +82,9 @@ create table public.room_connection_contexts (
   room_id uuid not null references public.rooms(id) on delete cascade,
   auth_user_id uuid not null references auth.users(id) on delete cascade,
   context_id text not null check (char_length(context_id) between 1 and 128),
+  connection_status public.connection_status not null,
   refreshed_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '90 seconds'),
   primary key (room_id, auth_user_id, context_id)
 );
 
@@ -757,7 +759,8 @@ $$;
 create or replace function public.room_set_connection_context(
   target_room_id uuid,
   target_context_id text,
-  context_active boolean
+  context_active boolean,
+  next_status public.connection_status
 )
 returns jsonb
 language plpgsql
@@ -771,7 +774,7 @@ begin
   if auth.uid() is null or target_room_id is null
      or target_context_id is null
      or char_length(target_context_id) not between 1 and 128
-     or context_active is null then
+     or context_active is null or next_status is null then
     return public.m6_failure('INVALID_COMMAND');
   end if;
   perform pg_advisory_xact_lock(
@@ -801,14 +804,32 @@ begin
   ) then
     return public.m6_failure('NOT_ROOM_MEMBER');
   end if;
+  delete from public.room_connection_contexts
+  where room_id = target_room_id
+    and auth_user_id = auth.uid()
+    and expires_at <= now();
   if context_active then
+    if not exists (
+      select 1 from public.room_connection_contexts
+      where room_id = target_room_id
+        and auth_user_id = auth.uid()
+        and context_id = target_context_id
+    ) and (
+      select count(*) from public.room_connection_contexts
+      where room_id = target_room_id and auth_user_id = auth.uid()
+    ) >= 16 then
+      return public.m6_failure('RATE_LIMITED');
+    end if;
     insert into public.room_connection_contexts (
-      room_id, auth_user_id, context_id, refreshed_at
+      room_id, auth_user_id, context_id, connection_status, refreshed_at, expires_at
     ) values (
-      target_room_id, auth.uid(), target_context_id, now()
+      target_room_id, auth.uid(), target_context_id, next_status, now(),
+      now() + interval '90 seconds'
     )
     on conflict (room_id, auth_user_id, context_id)
-    do update set refreshed_at = excluded.refreshed_at;
+    do update set connection_status = excluded.connection_status,
+      refreshed_at = excluded.refreshed_at,
+      expires_at = excluded.expires_at;
   else
     delete from public.room_connection_contexts
     where room_id = target_room_id
@@ -817,13 +838,93 @@ begin
   end if;
   select count(*)::integer into active_contexts
   from public.room_connection_contexts
-  where room_id = target_room_id and auth_user_id = auth.uid();
+  where room_id = target_room_id
+    and auth_user_id = auth.uid()
+    and expires_at > now();
   update public.players
-  set connection_status = case when active_contexts > 0 then 'online' else 'offline' end,
+  set connection_status = case
+        when exists (
+          select 1 from public.room_connection_contexts
+          where room_id = target_room_id and auth_user_id = auth.uid()
+            and expires_at > now() and connection_status = 'online'
+        ) then 'online'::public.connection_status
+        when active_contexts > 0 then 'reconnecting'::public.connection_status
+        else 'offline'::public.connection_status
+      end,
       last_seen_at = now(),
-      grace_until = null
+      grace_until = case
+        when exists (
+          select 1 from public.room_connection_contexts
+          where room_id = target_room_id and auth_user_id = auth.uid()
+            and expires_at > now() and connection_status = 'online'
+        ) then null
+        when active_contexts > 0 then now() + interval '5 minutes'
+        else null
+      end
   where room_id = target_room_id and auth_user_id = auth.uid();
   return jsonb_build_object('ok', true, 'activeContexts', active_contexts);
+end;
+$$;
+
+create or replace function public.cleanup_connection_contexts(
+  batch_size integer default 100
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  bounded_batch integer := least(greatest(coalesce(batch_size, 100), 1), 1000);
+  cleaned integer;
+begin
+  with due as (
+    select room_id, auth_user_id, context_id
+    from public.room_connection_contexts
+    where expires_at <= now()
+    order by expires_at, room_id, auth_user_id, context_id
+    limit bounded_batch
+    for update skip locked
+  ), removed as (
+    delete from public.room_connection_contexts context
+    using due
+    where context.room_id = due.room_id
+      and context.auth_user_id = due.auth_user_id
+      and context.context_id = due.context_id
+    returning context.room_id, context.auth_user_id
+  ), affected as (
+    select distinct room_id, auth_user_id from removed
+  ), updated as (
+    update public.players player
+    set connection_status = case
+          when exists (
+            select 1 from public.room_connection_contexts context
+            where context.room_id = player.room_id
+              and context.auth_user_id = player.auth_user_id
+              and context.expires_at > now()
+              and context.connection_status = 'online'
+          ) then 'online'::public.connection_status
+          when exists (
+            select 1 from public.room_connection_contexts context
+            where context.room_id = player.room_id
+              and context.auth_user_id = player.auth_user_id
+              and context.expires_at > now()
+          ) then 'reconnecting'::public.connection_status
+          else 'offline'::public.connection_status
+        end,
+        grace_until = case when exists (
+          select 1 from public.room_connection_contexts context
+          where context.room_id = player.room_id
+            and context.auth_user_id = player.auth_user_id
+            and context.expires_at > now()
+        ) then now() + interval '5 minutes' else null end
+    from affected
+    where player.room_id = affected.room_id
+      and player.auth_user_id = affected.auth_user_id
+    returning player.id
+  )
+  select count(*)::integer into cleaned from updated;
+  return jsonb_build_object('cleanedPlayers', cleaned);
 end;
 $$;
 
@@ -907,8 +1008,10 @@ revoke all on function public.room_recover_command(text, text)
   from public, anon;
 revoke all on function public.room_set_connection_status(uuid, public.connection_status)
   from public, anon;
-revoke all on function public.room_set_connection_context(uuid, text, boolean)
+revoke all on function public.room_set_connection_context(uuid, text, boolean, public.connection_status)
   from public, anon;
+revoke all on function public.cleanup_connection_contexts(integer)
+  from public, anon, authenticated;
 revoke all on function public.cleanup_expired_rooms(integer)
   from public, anon, authenticated;
 
@@ -936,7 +1039,7 @@ grant execute on function public.room_recover_command(text, text)
   to authenticated;
 grant execute on function public.room_set_connection_status(uuid, public.connection_status)
   to authenticated;
-grant execute on function public.room_set_connection_context(uuid, text, boolean)
+grant execute on function public.room_set_connection_context(uuid, text, boolean, public.connection_status)
   to authenticated;
 
 -- A member may publish only an empty invalidation or its numeric room version;

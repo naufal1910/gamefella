@@ -59,12 +59,15 @@ supabase migration list
 supabase db reset
 supabase db lint
 supabase db query --local "select public.cleanup_expired_rooms(100);"
+supabase db query --local "select public.cleanup_connection_contexts(100);"
 # For a linked project, review first, then use:
 supabase db push
 supabase db query --linked "select public.cleanup_expired_rooms(100);"
+supabase db query --linked "select public.cleanup_connection_contexts(100);"
 ```
 
-The cleanup query is the documented scheduler/CLI path for the MVP. Run it from
-an external daily scheduler only when the project owner has approved that
+The cleanup queries are the documented scheduler/CLI path for the MVP. Run room
+cleanup daily and connection-context cleanup every minute from an external
+scheduler only when the project owner has approved that
 scheduler; no worker, queue, Redis, or custom realtime service is required.
 The complete application gate remains `npm run check`.

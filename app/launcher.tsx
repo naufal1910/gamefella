@@ -451,7 +451,11 @@ export function Launcher() {
       return undefined;
     }
     const roomId = activeRoomId;
-    void persistConnectionStatus(roomId, "online", false, true);
+    let contextStatus: Connection = "reconnecting";
+    void persistConnectionStatus(roomId, contextStatus, false, true);
+    const refreshContext = window.setInterval(() => {
+      void persistConnectionStatus(roomId, contextStatus, false, true);
+    }, 30_000);
     const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
       onInvalidate: (event) => {
         const currentVersion = latestVersionRef.current;
@@ -468,6 +472,7 @@ export function Launcher() {
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {
+          contextStatus = "online";
           void realtime.trackConnectionStatus("online").then((tracked) => {
             if (tracked === "ok") {
               setConnection("online");
@@ -484,6 +489,7 @@ export function Launcher() {
           nextStatus === "CHANNEL_ERROR" ||
           nextStatus === "TIMED_OUT"
         ) {
+          contextStatus = "reconnecting";
           setConnection("reconnecting");
           void realtime.trackConnectionStatus("reconnecting");
           void persistConnectionStatus(roomId, "reconnecting");
@@ -503,6 +509,7 @@ export function Launcher() {
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
       }
+      window.clearInterval(refreshContext);
       void persistConnectionStatus(roomId, "offline", true, false);
       void client.removeChannel(realtime.channel);
     };
