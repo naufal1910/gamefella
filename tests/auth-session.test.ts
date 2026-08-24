@@ -81,7 +81,7 @@ describe("anonymous session boundary", () => {
     expect(fake.signInAnonymously).toHaveBeenCalledOnce();
   });
 
-  it("does not reuse a non-anonymous session for room identity", async () => {
+  it("replaces a stale non-anonymous session with an anonymous session", async () => {
     const nonAnonymous = {
       ...session("user-3"),
       user: {
@@ -90,12 +90,16 @@ describe("anonymous session boundary", () => {
         is_anonymous: false,
       },
     } as Session;
-    const fake = clientFor({ existing: nonAnonymous });
+    const fake = clientFor({
+      existing: nonAnonymous,
+      created: session("user-4"),
+    });
 
-    await expect(ensureAnonymousSession(fake.client)).resolves.toEqual(
-      anonymousSessionLost(),
-    );
-    expect(fake.signInAnonymously).not.toHaveBeenCalled();
+    await expect(ensureAnonymousSession(fake.client)).resolves.toMatchObject({
+      kind: "ready",
+      userId: "user-4",
+    });
+    expect(fake.signInAnonymously).toHaveBeenCalledOnce();
   });
 
   it("uses the stable session-lost path for auth failures and sign-out", async () => {

@@ -84,13 +84,16 @@ export const ensureAnonymousSession = async (
 ): Promise<AnonymousSessionResult> => {
   try {
     const existing = await client.auth.getSession();
-    if (existing.error !== null || existing.data.session === null) {
-      if (existing.error !== null) {
-        return lost();
-      }
-    } else {
+    if (existing.error !== null) {
+      return lost();
+    }
+    if (existing.data.session !== null) {
       const restored = ready(existing.data.session);
-      return restored ?? lost();
+      if (restored !== null) {
+        return restored;
+      }
+      // Replace a stale or non-anonymous browser session with the MVP's
+      // required anonymous identity instead of leaving the launcher stuck.
     }
 
     const created = await client.auth.signInAnonymously();
