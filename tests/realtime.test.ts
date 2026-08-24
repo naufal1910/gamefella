@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createRealtimeAttemptGuard,
+  createRealtimeRecoveryBackoff,
   createRoomRealtimeHandle,
 } from "../src/features/room/realtime";
 import type { Database } from "../src/lib/supabase/database.types";
@@ -29,6 +30,21 @@ const makeChannel = () => {
 };
 
 describe("room realtime boundary", () => {
+  it("caps recovery delay and resets after subscription", () => {
+    const backoff = createRealtimeRecoveryBackoff();
+    expect([
+      backoff.nextDelay(),
+      backoff.nextDelay(),
+      backoff.nextDelay(),
+    ]).toEqual([500, 1_000, 2_000]);
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      backoff.nextDelay();
+    }
+    expect(backoff.nextDelay()).toBe(10_000);
+    backoff.reset();
+    expect(backoff.nextDelay()).toBe(500);
+  });
+
   it("rejects stale asynchronous channel attempts", () => {
     const guard = createRealtimeAttemptGuard();
     const subscribed = guard.begin();

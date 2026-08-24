@@ -57,6 +57,7 @@ import {
 } from "@/src/lib/supabase/anonymous-session";
 import {
   createRealtimeAttemptGuard,
+  createRealtimeRecoveryBackoff,
   createRoomRealtimeHandle,
   type RoomRealtimeHandle,
 } from "@/src/features/room/realtime";
@@ -469,8 +470,10 @@ export function Launcher() {
       );
     }, 30_000);
     const attemptGuard = createRealtimeAttemptGuard();
+    const recoveryBackoff = createRealtimeRecoveryBackoff();
     let disposed = false;
     let currentRealtime: RoomRealtimeHandle | null = null;
+    let recoveryTimeout: number | null = null;
     const installRealtime = (): void => {
       if (disposed) {
         return;
@@ -503,6 +506,7 @@ export function Launcher() {
               return;
             }
             if (nextStatus === "SUBSCRIBED") {
+              recoveryBackoff.reset();
               const trackingAttempt = attemptGuard.begin();
               connectionContextStatusRef.current = "reconnecting";
               void realtime.trackConnectionStatus("online").then((tracked) => {
@@ -550,17 +554,27 @@ export function Launcher() {
               currentRealtime = null;
               realtimeRef.current = null;
               void client.removeChannel(realtime.channel);
-              void requestRoomReconnect(roomId)
-                .then(() => syncRoom(roomId))
-                .then(() => {
-                  if (
-                    !disposed &&
-                    attemptGuard.isCurrent(recoveryAttempt) &&
-                    realtimeRef.current === null
-                  ) {
-                    installRealtime();
-                  }
-                });
+              recoveryTimeout = window.setTimeout(() => {
+                recoveryTimeout = null;
+                if (
+                  disposed ||
+                  !attemptGuard.isCurrent(recoveryAttempt) ||
+                  realtimeRef.current !== null
+                ) {
+                  return;
+                }
+                void requestRoomReconnect(roomId)
+                  .then(() => syncRoom(roomId))
+                  .then(() => {
+                    if (
+                      !disposed &&
+                      attemptGuard.isCurrent(recoveryAttempt) &&
+                      realtimeRef.current === null
+                    ) {
+                      installRealtime();
+                    }
+                  });
+              }, recoveryBackoff.nextDelay());
             } else if (
               nextStatus === "presence_sync" ||
               nextStatus === "presence_join"
@@ -584,6 +598,9 @@ export function Launcher() {
         realtimeRef.current = null;
       }
       window.clearInterval(refreshContext);
+      if (recoveryTimeout !== null) {
+        window.clearTimeout(recoveryTimeout);
+      }
       void persistConnectionStatus(roomId, "offline", true, false);
       if (realtime !== null) {
         void client.removeChannel(realtime.channel);

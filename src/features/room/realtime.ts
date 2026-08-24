@@ -44,6 +44,25 @@ export const createRealtimeAttemptGuard = (): RealtimeAttemptGuard => {
   };
 };
 
+export interface RealtimeRecoveryBackoff {
+  readonly nextDelay: () => number;
+  readonly reset: () => void;
+}
+
+export const createRealtimeRecoveryBackoff = (): RealtimeRecoveryBackoff => {
+  let delay = 500;
+  return {
+    nextDelay: () => {
+      const current = delay;
+      delay = Math.min(delay * 2, 10_000);
+      return current;
+    },
+    reset: () => {
+      delay = 500;
+    },
+  };
+};
+
 /**
  * Broadcast only asks a client to call the authoritative room.sync seam.
  * Presence only communicates connection status. Neither channel carries game
