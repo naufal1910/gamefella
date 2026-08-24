@@ -469,90 +469,125 @@ export function Launcher() {
       );
     }, 30_000);
     const attemptGuard = createRealtimeAttemptGuard();
-    const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
-      onInvalidate: (event) => {
-        const currentVersion = latestVersionRef.current;
-        if (!invalidationNeedsResync(currentVersion, event.version)) {
-          return;
-        }
-        if (invalidationHasVersionGap(currentVersion, event.version)) {
-          setConnection("reconnecting");
-        }
-        void syncRoom(roomId);
-      },
-      onPresenceLeave: () => {
-        void syncRoom(roomId);
-      },
-      onStatusChange: (nextStatus) => {
-        if (realtimeRef.current !== realtime) {
-          return;
-        }
-        if (nextStatus === "SUBSCRIBED") {
-          const trackingAttempt = attemptGuard.begin();
-          connectionContextStatusRef.current = "reconnecting";
-          void realtime.trackConnectionStatus("online").then((tracked) => {
-            if (
-              !attemptGuard.isCurrent(trackingAttempt) ||
-              realtimeRef.current !== realtime
-            ) {
+    let disposed = false;
+    let currentRealtime: RoomRealtimeHandle | null = null;
+    const installRealtime = (): void => {
+      if (disposed) {
+        return;
+      }
+      const realtime = createRoomRealtimeHandle(
+        client,
+        roomId,
+        activePlayerId,
+        {
+          onInvalidate: (event) => {
+            if (realtimeRef.current !== realtime) {
               return;
             }
-            if (tracked === "ok") {
-              connectionContextStatusRef.current = "online";
-              setConnection("online");
-              void requestRoomReconnect(roomId).then(() => syncRoom(roomId));
-              void persistConnectionStatus(roomId, "online", false, true);
-              void realtime.publishInvalidation(
-                latestVersionRef.current ?? undefined,
-              );
-            } else {
+            const currentVersion = latestVersionRef.current;
+            if (!invalidationNeedsResync(currentVersion, event.version)) {
+              return;
+            }
+            if (invalidationHasVersionGap(currentVersion, event.version)) {
+              setConnection("reconnecting");
+            }
+            void syncRoom(roomId);
+          },
+          onPresenceLeave: () => {
+            if (realtimeRef.current === realtime) {
+              void syncRoom(roomId);
+            }
+          },
+          onStatusChange: (nextStatus) => {
+            if (realtimeRef.current !== realtime) {
+              return;
+            }
+            if (nextStatus === "SUBSCRIBED") {
+              const trackingAttempt = attemptGuard.begin();
+              connectionContextStatusRef.current = "reconnecting";
+              void realtime.trackConnectionStatus("online").then((tracked) => {
+                if (
+                  !attemptGuard.isCurrent(trackingAttempt) ||
+                  realtimeRef.current !== realtime
+                ) {
+                  return;
+                }
+                if (tracked === "ok") {
+                  connectionContextStatusRef.current = "online";
+                  setConnection("online");
+                  void requestRoomReconnect(roomId).then(() =>
+                    syncRoom(roomId),
+                  );
+                  void persistConnectionStatus(roomId, "online", false, true);
+                  void realtime.publishInvalidation(
+                    latestVersionRef.current ?? undefined,
+                  );
+                } else {
+                  connectionContextStatusRef.current = "reconnecting";
+                  setConnection("reconnecting");
+                  void persistConnectionStatus(
+                    roomId,
+                    "reconnecting",
+                    false,
+                    true,
+                  );
+                }
+              });
+            } else if (
+              nextStatus === "CHANNEL_ERROR" ||
+              nextStatus === "TIMED_OUT"
+            ) {
+              attemptGuard.invalidate();
+              connectionContextStatusRef.current = "reconnecting";
+              setConnection("reconnecting");
+              void realtime.trackConnectionStatus("reconnecting");
+              void persistConnectionStatus(roomId, "reconnecting", false, true);
+            } else if (nextStatus === "CLOSED") {
+              const recoveryAttempt = attemptGuard.begin();
               connectionContextStatusRef.current = "reconnecting";
               setConnection("reconnecting");
               void persistConnectionStatus(roomId, "reconnecting", false, true);
+              currentRealtime = null;
+              realtimeRef.current = null;
+              void client.removeChannel(realtime.channel);
+              void requestRoomReconnect(roomId)
+                .then(() => syncRoom(roomId))
+                .then(() => {
+                  if (
+                    !disposed &&
+                    attemptGuard.isCurrent(recoveryAttempt) &&
+                    realtimeRef.current === null
+                  ) {
+                    installRealtime();
+                  }
+                });
+            } else if (
+              nextStatus === "presence_sync" ||
+              nextStatus === "presence_join"
+            ) {
+              void syncRoom(roomId);
             }
-          });
-        } else if (
-          nextStatus === "CHANNEL_ERROR" ||
-          nextStatus === "TIMED_OUT"
-        ) {
-          attemptGuard.invalidate();
-          connectionContextStatusRef.current = "reconnecting";
-          setConnection("reconnecting");
-          void realtime.trackConnectionStatus("reconnecting");
-          void persistConnectionStatus(roomId, "reconnecting", false, true);
-        } else if (nextStatus === "CLOSED") {
-          const recoveryAttempt = attemptGuard.begin();
-          connectionContextStatusRef.current = "reconnecting";
-          setConnection("reconnecting");
-          void persistConnectionStatus(roomId, "reconnecting", false, true);
-          void requestRoomReconnect(roomId)
-            .then(() => syncRoom(roomId))
-            .then(() => {
-              if (
-                attemptGuard.isCurrent(recoveryAttempt) &&
-                realtimeRef.current === realtime
-              ) {
-                realtime.subscribe();
-              }
-            });
-        } else if (
-          nextStatus === "presence_sync" ||
-          nextStatus === "presence_join"
-        ) {
-          void syncRoom(roomId);
-        }
-      },
-    });
-    realtimeRef.current = realtime;
-    realtime.subscribe();
+          },
+        },
+      );
+      currentRealtime = realtime;
+      realtimeRef.current = realtime;
+      realtime.subscribe();
+    };
+    installRealtime();
     return () => {
+      disposed = true;
       attemptGuard.invalidate();
-      if (realtimeRef.current === realtime) {
+      const realtime = currentRealtime;
+      currentRealtime = null;
+      if (realtime !== null && realtimeRef.current === realtime) {
         realtimeRef.current = null;
       }
       window.clearInterval(refreshContext);
       void persistConnectionStatus(roomId, "offline", true, false);
-      void client.removeChannel(realtime.channel);
+      if (realtime !== null) {
+        void client.removeChannel(realtime.channel);
+      }
     };
   }, [
     activePlayerId,
