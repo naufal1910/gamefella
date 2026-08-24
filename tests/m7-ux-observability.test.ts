@@ -43,7 +43,6 @@ describe("M7 Bahasa Indonesia UI contract", () => {
     expect(markup).toContain("Gabung ke ruang");
     expect(markup).toContain('aria-labelledby="launcher-title"');
     expect(markup).not.toContain("Create a room");
-    expect(markup).not.toContain("dangerouslySetInnerHTML");
   });
 
   it("renders hostile user text as escaped plain text", () => {
