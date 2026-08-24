@@ -277,12 +277,31 @@ export function Launcher({
         revealCancelRef.current?.focus();
       }
     };
+    const handleOutsideInteraction = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        revealDialogRef.current?.contains(event.target) !== true
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        revealCancelRef.current?.focus();
+      }
+    };
     document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("focusin", handleFocusIn);
+    document.addEventListener("pointerdown", handleOutsideInteraction, true);
+    document.addEventListener("click", handleOutsideInteraction, true);
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("focusin", handleFocusIn);
+      document.removeEventListener(
+        "pointerdown",
+        handleOutsideInteraction,
+        true,
+      );
+      document.removeEventListener("click", handleOutsideInteraction, true);
       if (previouslyFocused instanceof HTMLElement) {
         previouslyFocused.focus();
       } else {

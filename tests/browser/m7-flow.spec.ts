@@ -151,6 +151,19 @@ test("modal traps keyboard focus, dismisses, and restores its trigger", async ({
   });
   await expect(dialog).toBeVisible();
   await expect(page.getByRole("button", { name: "Batal" })).toBeFocused();
+  const backgroundSubmit = page.getByRole("button", {
+    name: "Kirim jawaban final",
+  });
+  await backgroundSubmit.evaluate((element) => {
+    element.addEventListener("click", () => {
+      document.body.dataset.backgroundActivated = "true";
+    });
+  });
+  await backgroundSubmit.click({ force: true });
+  await expect(dialog).toBeVisible();
+  expect(
+    await page.evaluate(() => document.body.dataset.backgroundActivated),
+  ).toBeUndefined();
   await page.getByLabel("Nama").click({ force: true });
   await expect(page.getByRole("button", { name: "Batal" })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
