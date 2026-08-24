@@ -16,10 +16,13 @@ category, and round totals are frozen before the room enters `reveal`; later
 answer mutations are rejected. Retries replay the actor-scoped receipt.
 
 During reveal, `room_sync` returns only the current category’s submitted,
-non-empty groups and frozen category scores. Raw text is used only as the
-chosen deterministic display value; normalization drives grouping. The host
-alone may advance the zero-based reveal index. The final advance atomically
-enters `round_result`.
+non-empty groups and frozen category scores. Normalized values drive grouping
+and group order; the smallest raw value is the display representative. Both
+comparisons use ascending UTF-8 byte order (PostgreSQL `C` collation), so the
+domain and provider projections are locale-independent. Player IDs within a
+group follow join order with ID as the tie-breaker. The host alone may advance
+the zero-based reveal index. The final advance atomically enters
+`round_result`.
 
 ## Results and round progression
 

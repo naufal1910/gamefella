@@ -244,8 +244,16 @@ describe("MVP command state machine", () => {
     expect(categoryOne.snapshot.currentRevealIndex).toBe(1);
     expect(categoryOne.snapshot.currentCategory.id).toBe(animal);
     expect(categoryOne.snapshot.groups).toEqual([
-      expect.objectContaining({ displayValue: "\u{e000}x", count: 1, score: 50 }),
-      expect.objectContaining({ displayValue: "\u{10000}x", count: 1, score: 50 }),
+      expect.objectContaining({
+        displayValue: "\u{e000}x",
+        count: 1,
+        score: 50,
+      }),
+      expect.objectContaining({
+        displayValue: "\u{10000}x",
+        count: 1,
+        score: 50,
+      }),
     ]);
     expect(JSON.stringify(categoryOne.snapshot)).not.toContain("Indonesia");
 
