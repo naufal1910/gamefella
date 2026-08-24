@@ -185,6 +185,7 @@ export function Launcher() {
   const [previewing, setPreviewing] = useState(false);
   const realtimeRef = useRef<RoomRealtimeHandle | null>(null);
   const connectionContextRef = useRef(randomKey());
+  const connectionContextStatusRef = useRef<Connection>("reconnecting");
   const latestVersionRef = useRef<number | null>(null);
   const syncInFlightRef = useRef<{
     readonly roomId: string;
@@ -451,10 +452,20 @@ export function Launcher() {
       return undefined;
     }
     const roomId = activeRoomId;
-    let contextStatus: Connection = "reconnecting";
-    void persistConnectionStatus(roomId, contextStatus, false, true);
+    connectionContextStatusRef.current = "reconnecting";
+    void persistConnectionStatus(
+      roomId,
+      connectionContextStatusRef.current,
+      false,
+      true,
+    );
     const refreshContext = window.setInterval(() => {
-      void persistConnectionStatus(roomId, contextStatus, false, true);
+      void persistConnectionStatus(
+        roomId,
+        connectionContextStatusRef.current,
+        false,
+        true,
+      );
     }, 30_000);
     const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
       onInvalidate: (event) => {
@@ -472,9 +483,10 @@ export function Launcher() {
       },
       onStatusChange: (nextStatus) => {
         if (nextStatus === "SUBSCRIBED") {
-          contextStatus = "online";
+          connectionContextStatusRef.current = "reconnecting";
           void realtime.trackConnectionStatus("online").then((tracked) => {
             if (tracked === "ok") {
+              connectionContextStatusRef.current = "online";
               setConnection("online");
               void requestRoomReconnect(roomId).then(() => syncRoom(roomId));
               void persistConnectionStatus(roomId, "online", false, true);
@@ -482,17 +494,19 @@ export function Launcher() {
                 latestVersionRef.current ?? undefined,
               );
             } else {
+              connectionContextStatusRef.current = "reconnecting";
               setConnection("reconnecting");
+              void persistConnectionStatus(roomId, "reconnecting", false, true);
             }
           });
         } else if (
           nextStatus === "CHANNEL_ERROR" ||
           nextStatus === "TIMED_OUT"
         ) {
-          contextStatus = "reconnecting";
+          connectionContextStatusRef.current = "reconnecting";
           setConnection("reconnecting");
           void realtime.trackConnectionStatus("reconnecting");
-          void persistConnectionStatus(roomId, "reconnecting");
+          void persistConnectionStatus(roomId, "reconnecting", false, true);
         } else if (nextStatus === "CLOSED") {
           setConnection("offline");
         } else if (
@@ -528,9 +542,10 @@ export function Launcher() {
     }
     const roomId = activeRoomId;
     const handleOffline = () => {
+      connectionContextStatusRef.current = "reconnecting";
       setConnection("reconnecting");
       void realtimeRef.current?.trackConnectionStatus("reconnecting");
-      void persistConnectionStatus(roomId, "reconnecting");
+      void persistConnectionStatus(roomId, "reconnecting", false, true);
     };
     const handleOnline = () => {
       setConnection("reconnecting");

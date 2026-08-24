@@ -167,8 +167,13 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
       select public.room_set_connection_context('${roomId}', 'tab-a', true, 'online') as result
     `);
     await database.query<ResultRow>(`
-      select public.room_set_connection_context('${roomId}', 'tab-b', true, 'online') as result
+      select public.room_set_connection_context('${roomId}', 'tab-b', true, 'reconnecting') as result
     `);
+    const aggregatedOnline = await database.query<{ status: string }>(`
+      select connection_status as status from public.players
+      where room_id = '${roomId}' and auth_user_id = '${actorId(5)}'
+    `);
+    expect(aggregatedOnline.rows[0]?.status).toBe("online");
     const firstClose = await database.query<ResultRow>(`
       select public.room_set_connection_context('${roomId}', 'tab-a', false, 'offline') as result
     `);
@@ -177,7 +182,7 @@ describe("M6 resilience and lifecycle Supabase boundary", () => {
       select connection_status as status from public.players
       where room_id = '${roomId}' and auth_user_id = '${actorId(5)}'
     `);
-    expect(stillOnline.rows[0]?.status).toBe("online");
+    expect(stillOnline.rows[0]?.status).toBe("reconnecting");
     const finalClose = await database.query<ResultRow>(`
       select public.room_set_connection_context('${roomId}', 'tab-b', false, 'offline') as result
     `);

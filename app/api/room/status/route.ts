@@ -79,18 +79,25 @@ export async function POST(request: Request) {
           });
     const result = data as { ok?: boolean; error?: { code?: string } } | null;
     if (error !== null || result?.ok !== true) {
-      const expired = error === null && result?.error?.code === "ROOM_EXPIRED";
+      const code = result?.error?.code;
+      const mapped =
+        error !== null
+          ? { code: "SERVICE_UNAVAILABLE" as const, status: 503 }
+          : code === "ROOM_EXPIRED"
+            ? { code: "ROOM_EXPIRED" as const, status: 409 }
+            : code === "ROOM_CLOSED"
+              ? { code: "ROOM_CLOSED" as const, status: 409 }
+              : code === "RATE_LIMITED"
+                ? { code: "RATE_LIMITED" as const, status: 429 }
+                : code === "INVALID_COMMAND"
+                  ? { code: "INVALID_COMMAND" as const, status: 400 }
+                  : { code: "NOT_ROOM_MEMBER" as const, status: 400 };
       return NextResponse.json(
         {
           ok: false,
-          error:
-            error !== null
-              ? clientSafeError("SERVICE_UNAVAILABLE")
-              : expired
-                ? clientSafeError("ROOM_EXPIRED")
-                : clientSafeError("NOT_ROOM_MEMBER"),
+          error: clientSafeError(mapped.code),
         },
-        { status: error === null ? (expired ? 409 : 400) : 503 },
+        { status: mapped.status },
       );
     }
     return NextResponse.json({ ok: true });
