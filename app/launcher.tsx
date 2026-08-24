@@ -56,6 +56,7 @@ import {
   type AnonymousSessionResult,
 } from "@/src/lib/supabase/anonymous-session";
 import {
+  createRealtimeAttemptGuard,
   createRoomRealtimeHandle,
   type RoomRealtimeHandle,
 } from "@/src/features/room/realtime";
@@ -467,6 +468,7 @@ export function Launcher() {
         true,
       );
     }, 30_000);
+    const attemptGuard = createRealtimeAttemptGuard();
     const realtime = createRoomRealtimeHandle(client, roomId, activePlayerId, {
       onInvalidate: (event) => {
         const currentVersion = latestVersionRef.current;
@@ -482,9 +484,19 @@ export function Launcher() {
         void syncRoom(roomId);
       },
       onStatusChange: (nextStatus) => {
+        if (realtimeRef.current !== realtime) {
+          return;
+        }
         if (nextStatus === "SUBSCRIBED") {
+          const trackingAttempt = attemptGuard.begin();
           connectionContextStatusRef.current = "reconnecting";
           void realtime.trackConnectionStatus("online").then((tracked) => {
+            if (
+              !attemptGuard.isCurrent(trackingAttempt) ||
+              realtimeRef.current !== realtime
+            ) {
+              return;
+            }
             if (tracked === "ok") {
               connectionContextStatusRef.current = "online";
               setConnection("online");
@@ -503,12 +515,26 @@ export function Launcher() {
           nextStatus === "CHANNEL_ERROR" ||
           nextStatus === "TIMED_OUT"
         ) {
+          attemptGuard.invalidate();
           connectionContextStatusRef.current = "reconnecting";
           setConnection("reconnecting");
           void realtime.trackConnectionStatus("reconnecting");
           void persistConnectionStatus(roomId, "reconnecting", false, true);
         } else if (nextStatus === "CLOSED") {
-          setConnection("offline");
+          const recoveryAttempt = attemptGuard.begin();
+          connectionContextStatusRef.current = "reconnecting";
+          setConnection("reconnecting");
+          void persistConnectionStatus(roomId, "reconnecting", false, true);
+          void requestRoomReconnect(roomId)
+            .then(() => syncRoom(roomId))
+            .then(() => {
+              if (
+                attemptGuard.isCurrent(recoveryAttempt) &&
+                realtimeRef.current === realtime
+              ) {
+                realtime.subscribe();
+              }
+            });
         } else if (
           nextStatus === "presence_sync" ||
           nextStatus === "presence_join"
@@ -520,6 +546,7 @@ export function Launcher() {
     realtimeRef.current = realtime;
     realtime.subscribe();
     return () => {
+      attemptGuard.invalidate();
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
       }

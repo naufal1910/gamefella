@@ -24,6 +24,26 @@ export interface RoomRealtimeHandle {
   ) => Promise<"ok" | "error">;
 }
 
+export interface RealtimeAttemptGuard {
+  readonly begin: () => number;
+  readonly invalidate: () => void;
+  readonly isCurrent: (attempt: number) => boolean;
+}
+
+export const createRealtimeAttemptGuard = (): RealtimeAttemptGuard => {
+  let generation = 0;
+  return {
+    begin: () => {
+      generation += 1;
+      return generation;
+    },
+    invalidate: () => {
+      generation += 1;
+    },
+    isCurrent: (attempt) => attempt === generation,
+  };
+};
+
 /**
  * Broadcast only asks a client to call the authoritative room.sync seam.
  * Presence only communicates connection status. Neither channel carries game

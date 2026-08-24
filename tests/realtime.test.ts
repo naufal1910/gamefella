@@ -1,7 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
-import { createRoomRealtimeHandle } from "../src/features/room/realtime";
+import {
+  createRealtimeAttemptGuard,
+  createRoomRealtimeHandle,
+} from "../src/features/room/realtime";
 import type { Database } from "../src/lib/supabase/database.types";
 
 const makeChannel = () => {
@@ -26,6 +29,16 @@ const makeChannel = () => {
 };
 
 describe("room realtime boundary", () => {
+  it("rejects stale asynchronous channel attempts", () => {
+    const guard = createRealtimeAttemptGuard();
+    const subscribed = guard.begin();
+    expect(guard.isCurrent(subscribed)).toBe(true);
+    guard.invalidate();
+    expect(guard.isCurrent(subscribed)).toBe(false);
+    const recovery = guard.begin();
+    expect(guard.isCurrent(recovery)).toBe(true);
+  });
+
   it("uses broadcast for invalidation and presence for connection status", async () => {
     const { channel, handlers } = makeChannel();
     const client = {
