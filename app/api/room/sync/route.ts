@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
 import { getAuthenticatedAnonymousActor } from "@/src/lib/supabase/actor";
+import { withOperationalLog } from "@/src/lib/observability";
 import { createServerSupabaseClient } from "@/src/lib/supabase/server";
 import {
   executeRoomSync,
@@ -22,7 +23,7 @@ const invalidRequest = () =>
       ok: false,
       error: {
         code: "INVALID_COMMAND",
-        message: "That command is invalid.",
+        message: "Perintah itu tidak valid.",
         retryable: false,
       },
     },
@@ -63,19 +64,21 @@ export async function POST(request: Request) {
         ok: false,
         error: {
           code: "UNAUTHENTICATED",
-          message:
-            "Your anonymous session is not available. Start or join again.",
+          message: "Sesi anonim Anda tidak tersedia. Mulai atau gabung lagi.",
           retryable: false,
         },
       });
     }
-    const response = await executeRoomSync(client, {
-      type: "room.sync",
+    const command = {
+      type: "room.sync" as const,
       actor,
       idempotencyKey: asIdempotencyKey(idempotencyKey),
       roomId: asRoomId(roomId),
       currentRoundNumber,
-    });
+    };
+    const response = await withOperationalLog(command, () =>
+      executeRoomSync(client, command),
+    );
     if (!response.ok) {
       return NextResponse.json(response, {
         status: response.error.code === "SERVICE_UNAVAILABLE" ? 503 : 400,
@@ -88,7 +91,7 @@ export async function POST(request: Request) {
         ok: false,
         error: {
           code: "SERVICE_UNAVAILABLE",
-          message: "The game service is temporarily unavailable. Try again.",
+          message: "Layanan permainan sedang tidak tersedia. Coba lagi.",
           retryable: true,
         },
       },

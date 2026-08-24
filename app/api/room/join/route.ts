@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { JoinRoomCommand } from "@/src/domain/commands";
 import { clientSafeError } from "@/src/domain/errors";
 import { asIdempotencyKey } from "@/src/domain/types";
+import { withOperationalLog } from "@/src/lib/observability";
 import {
   executeRoomJoin,
   type RoomMutationResponse,
@@ -77,7 +78,9 @@ export async function POST(request: Request) {
         displayName: body.displayName as string,
       },
     };
-    const response = await executeRoomJoin(client, command);
+    const response = await withOperationalLog(command, () =>
+      executeRoomJoin(client, command),
+    );
     return NextResponse.json(response, { status: statusFor(response) });
   } catch {
     const response: RoomMutationResponse = {

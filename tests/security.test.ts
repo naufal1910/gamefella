@@ -140,7 +140,7 @@ describe("authorization and trust-boundary contract", () => {
     const roomError = new DomainError("NOT_HOST").toClientError();
     expect(roomError).toEqual({
       code: "NOT_HOST",
-      message: "Only the Game Master can do that.",
+      message: "Hanya Pengelola permainan yang dapat melakukan tindakan itu.",
       retryable: false,
     });
   });

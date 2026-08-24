@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { UpdateDraftCommand } from "@/src/domain/commands";
 import { clientSafeError } from "@/src/domain/errors";
 import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
+import { withOperationalLog } from "@/src/lib/observability";
 import {
   executeAnswerUpdateDraft,
   type RoomMutationResponse,
@@ -104,7 +105,9 @@ export async function POST(request: Request) {
       expectedVersion: body.expectedVersion,
       payload: { answers },
     };
-    const response = await executeAnswerUpdateDraft(client, command);
+    const response = await withOperationalLog(command, () =>
+      executeAnswerUpdateDraft(client, command),
+    );
     return NextResponse.json(response, { status: statusFor(response) });
   } catch {
     const response: RoomMutationResponse = {

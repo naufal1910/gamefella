@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRoundCommand } from "@/src/domain/commands";
 import { clientSafeError } from "@/src/domain/errors";
 import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
+import { withOperationalLog } from "@/src/lib/observability";
 import {
   executeNextRound,
   type RoomMutationResponse,
@@ -86,7 +87,9 @@ export async function POST(request: Request) {
       expectedVersion: body.expectedVersion,
       payload: {},
     };
-    const response = await executeNextRound(client, command);
+    const response = await withOperationalLog(command, () =>
+      executeNextRound(client, command),
+    );
     return NextResponse.json(response, { status: statusFor(response) });
   } catch {
     const response: RoomMutationResponse = {

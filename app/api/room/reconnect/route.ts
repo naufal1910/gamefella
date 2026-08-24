@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { clientSafeError } from "@/src/domain/errors";
 import { asIdempotencyKey, asRoomId } from "@/src/domain/types";
 import { executeReconnectSession } from "@/src/features/room/commands";
+import { withOperationalLog } from "@/src/lib/observability";
 import { getAuthenticatedAnonymousActor } from "@/src/lib/supabase/actor";
 import { createServerSupabaseClient } from "@/src/lib/supabase/server";
 
@@ -50,15 +51,18 @@ export async function POST(request: Request) {
       };
       return NextResponse.json(response, { status: 401 });
     }
-    const response = await executeReconnectSession(client, {
-      type: "session.reconnect",
+    const command = {
+      type: "session.reconnect" as const,
       actor,
       idempotencyKey: asIdempotencyKey(body.idempotencyKey),
       roomId: asRoomId(body.roomId.trim()),
       currentRoundNumber: null,
       expectedVersion: null,
       payload: {},
-    });
+    };
+    const response = await withOperationalLog(command, () =>
+      executeReconnectSession(client, command),
+    );
     return NextResponse.json(response, {
       status: response.ok ? 200 : statusFor(response.error.code),
     });

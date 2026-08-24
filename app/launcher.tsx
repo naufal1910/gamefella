@@ -61,6 +61,12 @@ import {
   createRoomRealtimeHandle,
   type RoomRealtimeHandle,
 } from "@/src/features/room/realtime";
+import {
+  connectionLabel,
+  playerConnectionLabel,
+  sessionStatusLabel,
+  type ConnectionStatus,
+} from "@/src/lib/ui-copy";
 
 const initialStatus: AnonymousSessionResult = { kind: "idle" };
 const ALL_SNAPSHOT_STATES = [
@@ -74,7 +80,7 @@ const ALL_SNAPSHOT_STATES = [
   "expired",
 ] as const;
 type Flow = "launcher" | "create" | "join";
-type Connection = "online" | "reconnecting" | "offline";
+type Connection = ConnectionStatus;
 
 type LobbyState = {
   readonly roomId: string;
@@ -93,17 +99,6 @@ const randomKey = (): string => {
 const responseMessage = (
   response: RoomMutationResponse | RoomSyncResponse,
 ): string | null => (response.ok ? null : response.error.message);
-
-const connectionLabel = (status: Connection): string => {
-  switch (status) {
-    case "online":
-      return "Connected";
-    case "reconnecting":
-      return "Reconnecting; the database remains authoritative.";
-    case "offline":
-      return "Offline; reconnect to refresh the room.";
-  }
-};
 
 const isLobby = (snapshot: SanitizedSnapshot): snapshot is LobbySnapshot =>
   snapshot.state === "lobby";
@@ -140,7 +135,7 @@ function AnswerInput({
     <div>
       <label
         htmlFor={`answer-${categoryId}`}
-        className="block text-sm font-semibold text-slate-900"
+        className="safe-text block text-sm font-semibold text-slate-900"
       >
         {categoryName}
       </label>
@@ -149,6 +144,8 @@ function AnswerInput({
         name={categoryId}
         type="text"
         value={value}
+        inputMode="text"
+        enterKeyHint="next"
         autoComplete="off"
         onChange={(event) => {
           onChange(
@@ -162,8 +159,8 @@ function AnswerInput({
         id={`answer-help-${categoryId}`}
         className="mt-1 text-xs text-slate-500"
       >
-        Plain text; empty is allowed. {characterCount(value)}/
-        {MAX_ANSWER_LENGTH} characters.
+        Teks biasa; boleh dikosongkan. {characterCount(value)}/
+        {MAX_ANSWER_LENGTH} karakter.
       </p>
     </div>
   );
@@ -209,6 +206,8 @@ export function Launcher() {
   const [draftDirty, setDraftDirty] = useState(false);
   const [localAnswers, setLocalAnswers] = useState<Record<string, string>>({});
   const [revealConfirmOpen, setRevealConfirmOpen] = useState(false);
+  const revealTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const revealCancelRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (client === null) {
@@ -218,6 +217,33 @@ export function Launcher() {
       setStatus(nextStatus);
     });
   }, [client]);
+
+  useEffect(() => {
+    if (!revealConfirmOpen) {
+      return undefined;
+    }
+    const previouslyFocused = document.activeElement;
+    const trigger = revealTriggerRef.current;
+    const focusTimer = window.setTimeout(() => {
+      revealCancelRef.current?.focus();
+    }, 0);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setRevealConfirmOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previouslyFocused instanceof HTMLElement) {
+        previouslyFocused.focus();
+      } else {
+        trigger?.focus();
+      }
+    };
+  }, [revealConfirmOpen]);
 
   const getSessionClient =
     useCallback(async (): Promise<BrowserSupabaseClient | null> => {
@@ -346,7 +372,7 @@ export function Launcher() {
           sessionStorage.removeItem("gamefella.playerId");
           setLobby(null);
           latestVersionRef.current = null;
-          setFormError("That room is no longer available to this session.");
+          setFormError("Ruang itu tidak lagi tersedia untuk sesi ini.");
         } else {
           setConnection("reconnecting");
           setFormError(responseMessage(parsed));
@@ -1301,12 +1327,12 @@ export function Launcher() {
               id="lobby-title"
               className="mt-2 text-3xl font-bold tracking-tight"
             >
-              Lobby
+              Ruang tunggu
             </h1>
           </div>
           <div className="rounded-xl bg-indigo-50 px-4 py-3 text-right">
             <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
-              Room code
+              Kode ruang
             </p>
             <code className="text-2xl font-bold tracking-[0.2em] text-indigo-950">
               {snapshot.room.code}
@@ -1328,41 +1354,41 @@ export function Launcher() {
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-xl bg-slate-50 p-4">
-            <h2 className="font-semibold text-slate-900">Game settings</h2>
+            <h2 className="font-semibold text-slate-900">
+              Pengaturan permainan
+            </h2>
             <p className="mt-2 text-sm text-slate-700">
-              {snapshot.room.totalRounds} rounds · {snapshot.categories.length}{" "}
-              categories
+              {snapshot.room.totalRounds} ronde · {snapshot.categories.length}{" "}
+              kategori
             </p>
             <ol className="mt-3 list-inside list-decimal space-y-1 text-sm text-slate-700">
               {snapshot.categories.map((category) => (
-                <li key={String(category.id)}>{category.name}</li>
+                <li key={String(category.id)} className="safe-text">
+                  {category.name}
+                </li>
               ))}
             </ol>
           </div>
           <div className="rounded-xl bg-slate-50 p-4">
             <h2 className="font-semibold text-slate-900">
-              Players ({snapshot.playerCount}/{snapshot.maxPlayers})
+              Pemain ({snapshot.playerCount}/{snapshot.maxPlayers})
             </h2>
-            <ul className="mt-3 space-y-2" aria-label="Players in this room">
+            <ul className="mt-3 space-y-2" aria-label="Pemain di ruang ini">
               {snapshot.players.map((player) => (
                 <li
                   key={String(player.id)}
                   className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm"
                 >
-                  <span className="min-w-0 truncate text-slate-900">
+                  <span className="safe-text min-w-0 text-slate-900">
                     {player.displayName}
                     {player.isHost && (
                       <span className="ml-2 font-semibold text-indigo-700">
-                        · Game Master
+                        · Pengelola permainan
                       </span>
                     )}
                   </span>
-                  <span className="shrink-0 text-xs text-slate-500">
-                    {player.connectionStatus === "online"
-                      ? "Online"
-                      : player.connectionStatus === "reconnecting"
-                        ? "Reconnecting"
-                        : "Offline"}
+                  <span className="shrink-0 text-xs text-slate-600">
+                    {playerConnectionLabel(player.connectionStatus)}
                   </span>
                 </li>
               ))}
@@ -1378,11 +1404,11 @@ export function Launcher() {
               disabled={busy || snapshot.playerCount < 2}
               className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {busy ? "Checking room…" : "Start game"}
+              {busy ? "Memeriksa ruang…" : "Mulai permainan"}
             </button>
           ) : (
             <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700">
-              Waiting for the Game Master to start (minimum 2 players).
+              Menunggu Pengelola permainan untuk mulai (minimal 2 pemain).
             </p>
           )}
           <button
@@ -1390,7 +1416,7 @@ export function Launcher() {
             onClick={() => void syncRoom(currentLobby.roomId)}
             className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
           >
-            Refresh lobby
+            Segarkan ruang tunggu
           </button>
         </div>
       </section>
@@ -1413,16 +1439,16 @@ export function Launcher() {
               id="selection-title"
               className="mt-2 text-3xl font-bold tracking-tight"
             >
-              Choose the round letter
+              Pilih huruf ronde
             </h1>
             <p className="mt-2 text-sm text-slate-600">
-              Round {snapshot.currentRound.roundNumber} of{" "}
+              Ronde {snapshot.currentRound.roundNumber} dari{" "}
               {snapshot.room.totalRounds}
             </p>
           </div>
           <div className="rounded-xl bg-indigo-50 px-4 py-3 text-right">
             <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
-              Room code
+              Kode ruang
             </p>
             <code className="text-2xl font-bold tracking-[0.2em] text-indigo-950">
               {snapshot.room.code}
@@ -1448,43 +1474,38 @@ export function Launcher() {
           aria-live="polite"
         >
           <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-800">
-            Server-selected candidate
+            Kandidat pilihan server
           </p>
           <p
             className="mt-3 text-8xl font-black leading-none tracking-tight text-indigo-950"
-            aria-label={`Candidate letter ${snapshot.currentRound.candidateLetter}`}
+            aria-label={`Huruf kandidat ${snapshot.currentRound.candidateLetter}`}
           >
             {snapshot.currentRound.candidateLetter}
           </p>
           <p className="mt-4 text-sm text-slate-700">
-            Preview animation is presentation-only; the server decides every
-            letter.
+            Animasi hanya untuk tampilan; server menentukan setiap huruf.
           </p>
         </div>
 
         <div className="mt-6 rounded-xl bg-slate-50 p-4">
-          <h2 className="font-semibold text-slate-900">Players</h2>
+          <h2 className="font-semibold text-slate-900">Pemain</h2>
           <ul
             className="mt-3 grid gap-2 sm:grid-cols-2"
-            aria-label="Players in this room"
+            aria-label="Pemain di ruang ini"
           >
             {snapshot.players.map((player) => (
               <li
                 key={String(player.id)}
                 className="rounded-lg bg-white px-3 py-2 text-sm text-slate-900"
               >
-                <span>{player.displayName}</span>
+                <span className="safe-text">{player.displayName}</span>
                 {player.isHost && (
                   <span className="ml-2 font-semibold text-indigo-700">
-                    · Game Master
+                    · Pengelola permainan
                   </span>
                 )}
-                <span className="ml-2 text-xs text-slate-500">
-                  {player.connectionStatus === "online"
-                    ? "Online"
-                    : player.connectionStatus === "reconnecting"
-                      ? "Reconnecting"
-                      : "Offline"}
+                <span className="ml-2 text-xs text-slate-600">
+                  {playerConnectionLabel(player.connectionStatus)}
                 </span>
               </li>
             ))}
@@ -1492,46 +1513,48 @@ export function Launcher() {
         </div>
 
         <div className="mt-6 rounded-xl border border-slate-200 p-4">
-          <h2 className="font-semibold text-slate-900">Game Master controls</h2>
+          <h2 className="font-semibold text-slate-900">
+            Kontrol Pengelola permainan
+          </h2>
           {amHost ? (
             <div className="mt-3 flex flex-col gap-3 sm:flex-row">
               <button
                 type="button"
                 onClick={() => void reshuffleLetter()}
                 disabled={busy}
-                aria-label="Reshuffle the server-selected candidate letter"
+                aria-label="Acak ulang kandidat huruf dari server"
                 className="rounded-lg border border-indigo-300 bg-white px-5 py-3 font-semibold text-indigo-800 transition hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
               >
-                {previewing ? "Selecting…" : "Reshuffle letter"}
+                {previewing ? "Memilih…" : "Acak ulang huruf"}
               </button>
               <button
                 type="button"
                 onClick={() => void acceptLetter()}
                 disabled={busy}
-                aria-label={`Accept candidate letter ${snapshot.currentRound.candidateLetter}`}
+                aria-label={`Terima huruf kandidat ${snapshot.currentRound.candidateLetter}`}
                 className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white transition hover:bg-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
               >
-                {busy && !previewing ? "Accepting…" : "Accept letter"}
+                {busy && !previewing ? "Menerima…" : "Terima huruf"}
               </button>
             </div>
           ) : (
             <p className="mt-2 text-sm text-slate-700">
-              Read-only selection. Waiting for the Game Master to reshuffle or
-              accept.
+              Pilihan hanya-baca. Menunggu Pengelola permainan mengacak ulang
+              atau menerima huruf.
             </p>
           )}
         </div>
 
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           <p className="text-sm text-slate-600">
-            Selection cycle {snapshot.currentRound.selectionCycle + 1}
+            Siklus pemilihan {snapshot.currentRound.selectionCycle + 1}
           </p>
           <button
             type="button"
             onClick={() => void syncRoom(currentSelection.roomId)}
             className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
           >
-            Refresh authoritative snapshot
+            Segarkan data resmi
           </button>
         </div>
       </section>
@@ -1552,7 +1575,7 @@ export function Launcher() {
           id="answering-title"
           className="mt-2 text-3xl font-bold tracking-tight"
         >
-          Round {snapshot.currentRound.roundNumber} is answering
+          Ronde {snapshot.currentRound.roundNumber} untuk menjawab
         </h1>
         <p className="mt-4 text-sm text-slate-600" aria-live="polite">
           {connectionLabel(connection)}
@@ -1567,17 +1590,17 @@ export function Launcher() {
         )}
         <div className="mt-6 rounded-xl bg-slate-50 p-5">
           <p className="text-sm font-semibold text-slate-700">
-            Accepted letter
+            Huruf yang diterima
           </p>
           <p
-            className="mt-1 text-4xl font-black text-indigo-950"
-            aria-label={`Accepted letter ${snapshot.currentRound.acceptedLetter}`}
+            className="mt-1 text-6xl font-black text-indigo-950"
+            aria-label={`Huruf yang diterima ${snapshot.currentRound.acceptedLetter}`}
           >
             {snapshot.currentRound.acceptedLetter}
           </p>
           <p className="mt-4 text-sm leading-6 text-slate-700">
-            Your answers are private until reveal. Drafts are saved to the
-            server only when you choose Save draft or Submit final.
+            Jawaban Anda tetap rahasia sampai dibuka. Draf hanya disimpan di
+            server saat Anda memilih Simpan draf atau Kirim jawaban final.
           </p>
         </div>
 
@@ -1597,15 +1620,17 @@ export function Launcher() {
                   snapshot.players.filter((player) => !player.hasSubmitted)
                     .length
                 }{" "}
-                player(s) have not submitted.
+                pemain belum mengirimkan jawaban.
               </p>
               <p className="mt-1 text-sm leading-6">
-                The Game Master may reveal now. Unsubmitted answers score zero,
-                including answers left in an unlocked draft.
+                Pengelola permainan dapat membuka jawaban sekarang. Jawaban yang
+                belum dikirim mendapat nol, termasuk draf yang belum disimpan.
               </p>
             </>
           ) : (
-            <p className="font-semibold">Everyone has submitted.</p>
+            <p className="font-semibold">
+              Semua pemain sudah mengirimkan jawaban.
+            </p>
           )}
         </div>
 
@@ -1613,15 +1638,16 @@ export function Launcher() {
           {amHost ? (
             <button
               type="button"
+              ref={revealTriggerRef}
               onClick={() => setRevealConfirmOpen(true)}
               disabled={busy}
               className="rounded-lg bg-rose-700 px-5 py-3 font-semibold text-white transition hover:bg-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              Reveal round
+              Buka jawaban ronde
             </button>
           ) : (
             <p className="text-sm font-medium text-slate-700">
-              Waiting for the Game Master to reveal this round.
+              Menunggu Pengelola permainan membuka ronde ini.
             </p>
           )}
         </div>
@@ -1632,25 +1658,30 @@ export function Launcher() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="reveal-confirm-title"
+            aria-describedby="reveal-confirm-description"
           >
             <h2
               id="reveal-confirm-title"
               className="font-semibold text-rose-950"
             >
-              Confirm reveal
+              Konfirmasi pembukaan jawaban
             </h2>
-            <p className="mt-2 text-sm leading-6 text-rose-900">
-              Reveal freezes the submission set at the server. Any player who
-              has not submitted before that transaction scores zero, and no one
-              can edit or submit afterward.
+            <p
+              id="reveal-confirm-description"
+              className="mt-2 text-sm leading-6 text-rose-900"
+            >
+              Pembukaan jawaban membekukan kiriman di server. Pemain yang belum
+              mengirim sebelum proses ini mendapat nol, dan setelahnya tidak ada
+              yang dapat mengedit atau mengirim jawaban.
             </p>
             <div className="mt-4 flex flex-col gap-3 sm:flex-row">
               <button
+                ref={revealCancelRef}
                 type="button"
                 onClick={() => setRevealConfirmOpen(false)}
                 className="rounded-lg border border-rose-300 bg-white px-5 py-3 font-semibold text-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2"
               >
-                Cancel
+                Batal
               </button>
               <button
                 type="button"
@@ -1658,7 +1689,7 @@ export function Launcher() {
                 disabled={busy}
                 className="rounded-lg bg-rose-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-rose-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
               >
-                {busy ? "Revealing…" : "Confirm and reveal"}
+                {busy ? "Membuka…" : "Konfirmasi dan buka"}
               </button>
             </div>
           </div>
@@ -1678,7 +1709,7 @@ export function Launcher() {
             className="space-y-4"
           >
             <legend className="text-lg font-semibold text-slate-900">
-              Your answers
+              Jawaban Anda
             </legend>
             {snapshot.categories.map((category) => {
               const categoryId = String(category.id);
@@ -1709,10 +1740,10 @@ export function Launcher() {
             aria-live="polite"
           >
             {snapshot.ownSubmission.status === "submitted"
-              ? "Submitted and locked. Refresh will preserve this status."
+              ? "Sudah dikirim dan terkunci. Segarkan halaman untuk mempertahankan status ini."
               : draftDirty
-                ? "You have unsaved draft changes."
-                : "Draft saved. You can keep editing until final submit."}
+                ? "Ada perubahan draf yang belum disimpan."
+                : "Draf tersimpan. Anda dapat terus mengedit sampai mengirim final."}
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -1726,7 +1757,7 @@ export function Launcher() {
               }
               className="rounded-lg border border-indigo-300 bg-white px-5 py-3 font-semibold text-indigo-800 transition hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {busy ? "Saving…" : "Save draft"}
+              {busy ? "Menyimpan…" : "Simpan draf"}
             </button>
             <button
               type="submit"
@@ -1734,35 +1765,35 @@ export function Launcher() {
               className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white transition hover:bg-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {snapshot.ownSubmission.status === "submitted"
-                ? "Submitted and locked"
+                ? "Sudah dikirim dan terkunci"
                 : busy
-                  ? "Submitting…"
-                  : "Submit final"}
+                  ? "Mengirim…"
+                  : "Kirim jawaban final"}
             </button>
           </div>
         </form>
 
         <div className="mt-6 rounded-xl bg-slate-50 p-4">
-          <h2 className="font-semibold text-slate-900">Player status</h2>
+          <h2 className="font-semibold text-slate-900">Status pemain</h2>
           <ul
             className="mt-3 grid gap-2 sm:grid-cols-2"
-            aria-label="Player submission status"
+            aria-label="Status kiriman pemain"
           >
             {snapshot.players.map((player) => (
               <li
                 key={String(player.id)}
                 className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm"
               >
-                <span className="min-w-0 truncate text-slate-900">
+                <span className="safe-text min-w-0 text-slate-900">
                   {player.displayName}
                   {player.isHost && (
                     <span className="ml-2 font-semibold text-indigo-700">
-                      · Game Master
+                      · Pengelola permainan
                     </span>
                   )}
                 </span>
-                <span className="shrink-0 text-xs text-slate-500">
-                  {player.hasSubmitted ? "Submitted" : "Draft"}
+                <span className="shrink-0 text-xs text-slate-600">
+                  {player.hasSubmitted ? "Sudah dikirim" : "Draf"}
                 </span>
               </li>
             ))}
@@ -1772,14 +1803,14 @@ export function Launcher() {
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           <p className="text-sm text-slate-600">
             {snapshot.players.filter((player) => player.hasSubmitted).length}/
-            {snapshot.players.length} players submitted
+            {snapshot.players.length} pemain sudah mengirimkan jawaban
           </p>
           <button
             type="button"
             onClick={() => void syncRoom(currentAnswering.roomId)}
             className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
           >
-            Refresh authoritative snapshot
+            Segarkan data resmi
           </button>
         </div>
       </section>
@@ -1807,12 +1838,12 @@ export function Launcher() {
         </p>
         <h1
           id="reveal-title"
-          className="mt-2 text-3xl font-bold tracking-tight"
+          className="safe-text mt-2 text-3xl font-bold tracking-tight"
         >
-          Reveal · {snapshot.currentCategory.name}
+          Buka jawaban · {snapshot.currentCategory.name}
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          Round {snapshot.currentRound.roundNumber} · category index{" "}
+          Ronde {snapshot.currentRound.roundNumber} · kategori ke{" "}
           {snapshot.currentRevealIndex + 1}
         </p>
         <p className="mt-4 text-sm text-slate-600" aria-live="polite">
@@ -1829,37 +1860,40 @@ export function Launcher() {
 
         <div className="mt-6 rounded-xl border border-indigo-200 bg-indigo-50 p-5">
           <h2 className="font-semibold text-indigo-950">
-            Submitted answer groups
+            Kelompok jawaban yang dikirim
           </h2>
           <p className="mt-1 text-sm text-indigo-900">
-            Only submitted answers for this category are shown. Matching is
-            based on normalized text; the displayed value preserves an answer’s
-            raw text.
+            Hanya jawaban yang dikirim untuk kategori ini yang ditampilkan.
+            Pencocokan memakai teks yang dinormalisasi; teks yang tampil tetap
+            mempertahankan jawaban asli.
           </p>
           {snapshot.groups.length === 0 ? (
             <p className="mt-4 rounded-lg bg-white p-4 text-sm text-slate-700">
-              No non-empty submitted answers for this category.
+              Belum ada jawaban tidak kosong yang dikirim untuk kategori ini.
             </p>
           ) : (
-            <ul className="mt-4 space-y-3" aria-label="Revealed answer groups">
+            <ul
+              className="mt-4 space-y-3"
+              aria-label="Kelompok jawaban yang dibuka"
+            >
               {snapshot.groups.map((group) => (
                 <li
                   key={group.normalizedValue}
                   className="rounded-lg bg-white p-4"
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-semibold text-slate-950">
+                    <span className="safe-text font-semibold text-slate-950">
                       {group.displayValue}
                     </span>
                     <span className="text-sm font-semibold text-indigo-700">
-                      {group.score} points · {group.count} player(s)
+                      {group.score} poin · {group.count} pemain
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-slate-600">
+                  <p className="safe-text mt-2 text-sm text-slate-600">
                     {group.playerIds
                       .map(
                         (playerId) =>
-                          nameByPlayer.get(String(playerId)) ?? "Player",
+                          nameByPlayer.get(String(playerId)) ?? "Pemain",
                       )
                       .join(", ")}
                   </p>
@@ -1870,17 +1904,17 @@ export function Launcher() {
         </div>
 
         <div className="mt-6 rounded-xl bg-slate-50 p-4">
-          <h2 className="font-semibold text-slate-900">Category scores</h2>
+          <h2 className="font-semibold text-slate-900">Nilai kategori</h2>
           <ul
             className="mt-3 grid gap-2 sm:grid-cols-2"
-            aria-label="Category scores"
+            aria-label="Nilai setiap kategori"
           >
             {snapshot.players.map((player) => (
               <li
                 key={String(player.id)}
                 className="flex justify-between rounded-lg bg-white px-3 py-2 text-sm"
               >
-                <span>{player.displayName}</span>
+                <span className="safe-text min-w-0">{player.displayName}</span>
                 <strong>{scoreByPlayer.get(String(player.id)) ?? 0}</strong>
               </li>
             ))}
@@ -1895,11 +1929,11 @@ export function Launcher() {
               disabled={busy}
               className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              {busy ? "Advancing…" : "Continue reveal"}
+              {busy ? "Melanjutkan…" : "Lanjutkan pembukaan"}
             </button>
           ) : (
             <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700">
-              Waiting for the Game Master to continue the reveal.
+              Menunggu Pengelola permainan melanjutkan pembukaan.
             </p>
           )}
           <button
@@ -1907,7 +1941,7 @@ export function Launcher() {
             onClick={() => void syncRoom(currentReveal.roomId)}
             className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
           >
-            Refresh authoritative snapshot
+            Segarkan data resmi
           </button>
         </div>
       </section>
@@ -1928,7 +1962,7 @@ export function Launcher() {
           id="round-result-title"
           className="mt-2 text-3xl font-bold tracking-tight"
         >
-          Round {snapshot.currentRound.roundNumber} results
+          Hasil ronde {snapshot.currentRound.roundNumber}
         </h1>
         <p className="mt-4 text-sm text-slate-600" aria-live="polite">
           {connectionLabel(connection)}
@@ -1944,34 +1978,37 @@ export function Launcher() {
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="rounded-xl border border-slate-200 p-4">
-            <h2 className="font-semibold text-slate-900">This round</h2>
-            <ul className="mt-3 space-y-2" aria-label="Round scores">
+            <h2 className="font-semibold text-slate-900">Ronde ini</h2>
+            <ul className="mt-3 space-y-2" aria-label="Nilai ronde ini">
               {snapshot.roundScores.map((entry) => (
                 <li
                   key={String(entry.playerId)}
                   className="flex justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"
                 >
-                  <span>{entry.displayName}</span>
-                  <strong>{entry.score}</strong>
+                  <span className="safe-text min-w-0">{entry.displayName}</span>
+                  <strong className="shrink-0">{entry.score}</strong>
                 </li>
               ))}
             </ul>
           </div>
           <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
             <h2 className="font-semibold text-indigo-950">
-              Cumulative leaderboard
+              Papan peringkat kumulatif
             </h2>
-            <ol className="mt-3 space-y-2" aria-label="Cumulative leaderboard">
+            <ol
+              className="mt-3 space-y-2"
+              aria-label="Papan peringkat kumulatif"
+            >
               {snapshot.leaderboard.map((entry) => (
                 <li
                   key={String(entry.playerId)}
                   className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-sm"
                 >
-                  <span>
+                  <span className="safe-text min-w-0">
                     <strong className="mr-2">#{entry.rank}</strong>
                     {entry.displayName}
                   </span>
-                  <strong>{entry.totalScore}</strong>
+                  <strong className="shrink-0">{entry.totalScore}</strong>
                 </li>
               ))}
             </ol>
@@ -1986,11 +2023,11 @@ export function Launcher() {
               disabled={busy}
               className="rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              {busy ? "Starting next round…" : "Start next round"}
+              {busy ? "Memulai ronde berikutnya…" : "Mulai ronde berikutnya"}
             </button>
           ) : (
             <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700">
-              Waiting for the Game Master to start the next round.
+              Menunggu Pengelola permainan untuk memulai ronde berikutnya.
             </p>
           )}
           <button
@@ -1998,7 +2035,7 @@ export function Launcher() {
             onClick={() => void syncRoom(currentRoundResult.roomId)}
             className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
           >
-            Refresh authoritative snapshot
+            Segarkan data resmi
           </button>
         </div>
       </section>
@@ -2019,11 +2056,10 @@ export function Launcher() {
           id="final-result-title"
           className="mt-2 text-3xl font-bold tracking-tight"
         >
-          Final results
+          Hasil akhir
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          The game is complete. This authoritative leaderboard is the final
-          state.
+          Permainan selesai. Papan peringkat resmi ini adalah hasil akhir.
         </p>
         <p className="mt-4 text-sm text-slate-600" aria-live="polite">
           {connectionLabel(connection)}
@@ -2036,17 +2072,17 @@ export function Launcher() {
             {formError}
           </p>
         )}
-        <ol className="mt-6 space-y-3" aria-label="Final leaderboard">
+        <ol className="mt-6 space-y-3" aria-label="Papan peringkat akhir">
           {snapshot.leaderboard.map((entry) => (
             <li
               key={String(entry.playerId)}
               className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-4"
             >
-              <span>
+              <span className="safe-text min-w-0">
                 <strong className="mr-3 text-indigo-700">#{entry.rank}</strong>
                 {entry.displayName}
               </span>
-              <strong className="text-xl text-indigo-950">
+              <strong className="shrink-0 text-xl text-indigo-950">
                 {entry.totalScore}
               </strong>
             </li>
@@ -2057,7 +2093,7 @@ export function Launcher() {
           onClick={returnToLauncher}
           className="mt-6 rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
         >
-          Return to launcher
+          Kembali ke halaman awal
         </button>
       </section>
     );
@@ -2077,35 +2113,25 @@ export function Launcher() {
           id="terminal-room-title"
           className="mt-3 text-3xl font-bold tracking-tight text-slate-900"
         >
-          {expired ? "Room expired" : "Room closed"}
+          {expired ? "Ruang kedaluwarsa" : "Ruang ditutup"}
         </h1>
         <p className="mt-3 text-sm leading-6 text-slate-600">
-          This authoritative room can no longer accept joins or game commands.
-          Scores and game data were not changed by the connection status.
+          Ruang resmi ini tidak dapat menerima pemain baru atau perintah
+          permainan. Skor dan data permainan tidak berubah karena status
+          koneksi.
         </p>
         <button
           type="button"
           onClick={returnToLauncher}
           className="mt-6 rounded-lg bg-indigo-700 px-5 py-3 font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
         >
-          Return to launcher
+          Kembali ke halaman awal
         </button>
       </section>
     );
   }
 
-  const sessionMessage = (() => {
-    switch (status.kind) {
-      case "ready":
-        return "Anonymous session ready. No account or profile is needed.";
-      case "session_lost":
-        return "Your anonymous session is unavailable. Start again to create or join a room.";
-      case "loading":
-        return "Creating or restoring a private anonymous session…";
-      case "idle":
-        return "No account is required. Your browser receives a temporary anonymous identity for room membership.";
-    }
-  })();
+  const sessionMessage = sessionStatusLabel(status.kind);
 
   return (
     <section
@@ -2113,7 +2139,7 @@ export function Launcher() {
       className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
     >
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-600">
-        Gamefella · M6
+        Gamefella · M7
       </p>
       <h1
         id="launcher-title"
@@ -2122,13 +2148,13 @@ export function Launcher() {
         ABC 5 Dasar
       </h1>
       <p className="mt-3 max-w-2xl text-base leading-7 text-slate-600">
-        Create a room for friends or join one with a six-character room code.
-        Pick a display name for this room; there is no email, password, or
-        permanent profile.
+        Buat ruang untuk teman atau gabung dengan kode ruang enam karakter.
+        Pilih nama tampilan untuk ruang ini; tidak ada email, kata sandi, atau
+        profil permanen.
       </p>
 
       <div className="mt-6 rounded-xl bg-slate-50 p-4" aria-live="polite">
-        <p className="font-medium text-slate-900">Session status</p>
+        <p className="font-medium text-slate-900">Status sesi</p>
         <p className="mt-1 text-sm leading-6 text-slate-600">
           {sessionMessage}
         </p>
@@ -2150,14 +2176,14 @@ export function Launcher() {
             onClick={() => void enterFlow("create")}
             className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
           >
-            Create a room
+            Buat ruang
           </button>
           <button
             type="button"
             onClick={() => void enterFlow("join")}
             className="rounded-lg border border-indigo-200 bg-white px-5 py-3 font-semibold text-indigo-700 transition hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
           >
-            Join a room
+            Gabung ke ruang
           </button>
           <button
             type="button"
@@ -2165,9 +2191,7 @@ export function Launcher() {
             disabled={status.kind === "loading"}
             className="rounded-lg px-5 py-3 font-semibold text-slate-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
           >
-            {status.kind === "loading"
-              ? "Starting session…"
-              : "Prepare session"}
+            {status.kind === "loading" ? "Memulai sesi…" : "Siapkan sesi"}
           </button>
         </div>
       )}
@@ -2175,11 +2199,9 @@ export function Launcher() {
       {flow === "create" && (
         <form className="mt-6 space-y-5" onSubmit={submitCreate}>
           <div>
-            <h2 className="text-xl font-semibold text-slate-900">
-              Create a room
-            </h2>
+            <h2 className="text-xl font-semibold text-slate-900">Buat ruang</h2>
             <p className="mt-1 text-sm text-slate-600">
-              You will be the first player and Game Master.
+              Anda menjadi pemain pertama sekaligus Pengelola permainan.
             </p>
           </div>
           <div>
@@ -2187,7 +2209,7 @@ export function Launcher() {
               htmlFor="create-name"
               className="block text-sm font-semibold text-slate-900"
             >
-              Display name
+              Nama tampilan
             </label>
             <input
               id="create-name"
@@ -2199,7 +2221,7 @@ export function Launcher() {
               className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <p className="mt-1 text-xs text-slate-500">
-              1–20 characters in this room.
+              1–20 karakter di ruang ini.
             </p>
           </div>
           <div>
@@ -2207,7 +2229,7 @@ export function Launcher() {
               htmlFor="round-count"
               className="block text-sm font-semibold text-slate-900"
             >
-              Number of rounds
+              Jumlah ronde
             </label>
             <input
               id="round-count"
@@ -2219,21 +2241,21 @@ export function Launcher() {
               className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-3 text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <p className="mt-1 text-xs text-slate-500">
-              Default: 3. Choose 1–10.
+              Bawaan: 3. Pilih 1–10.
             </p>
           </div>
           <fieldset>
             <legend className="text-sm font-semibold text-slate-900">
-              Categories
+              Kategori
             </legend>
             <p className="mt-1 text-xs text-slate-500">
-              Use 2–8 unique names, up to 30 characters each.
+              Gunakan 2–8 nama unik, maksimal 30 karakter per nama.
             </p>
             <div className="mt-3 space-y-3">
               {categories.map((category, index) => (
                 <div key={`category-${index}`} className="flex gap-2">
                   <label htmlFor={`category-${index}`} className="sr-only">
-                    Category {index + 1}
+                    Kategori {index + 1}
                   </label>
                   <input
                     id={`category-${index}`}
@@ -2257,7 +2279,7 @@ export function Launcher() {
                       }
                       className="rounded-lg px-3 py-2 text-sm font-semibold text-rose-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-rose-500"
                     >
-                      Remove
+                      Hapus
                     </button>
                   )}
                 </div>
@@ -2269,7 +2291,7 @@ export function Launcher() {
                 onClick={() => setCategories((current) => [...current, ""])}
                 className="mt-3 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
-                Add category
+                Tambah kategori
               </button>
             )}
           </fieldset>
@@ -2279,7 +2301,7 @@ export function Launcher() {
               disabled={busy}
               className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              {busy ? "Creating room…" : "Create room"}
+              {busy ? "Membuat ruang…" : "Buat ruang"}
             </button>
             <button
               type="button"
@@ -2289,7 +2311,7 @@ export function Launcher() {
               }}
               className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
             >
-              Back
+              Kembali
             </button>
           </div>
         </form>
@@ -2299,10 +2321,11 @@ export function Launcher() {
         <form className="mt-6 space-y-5" onSubmit={submitJoin}>
           <div>
             <h2 className="text-xl font-semibold text-slate-900">
-              Join a room
+              Gabung ke ruang
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Room codes are discovery handles, not passwords.
+              Kode ruang digunakan untuk menemukan ruang, bukan sebagai kata
+              sandi.
             </p>
           </div>
           <div>
@@ -2310,7 +2333,7 @@ export function Launcher() {
               htmlFor="room-code"
               className="block text-sm font-semibold text-slate-900"
             >
-              Room code
+              Kode ruang
             </label>
             <input
               id="room-code"
@@ -2331,7 +2354,7 @@ export function Launcher() {
               htmlFor="join-name"
               className="block text-sm font-semibold text-slate-900"
             >
-              Display name
+              Nama tampilan
             </label>
             <input
               id="join-name"
@@ -2349,7 +2372,7 @@ export function Launcher() {
               disabled={busy}
               className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
             >
-              {busy ? "Joining room…" : "Join room"}
+              {busy ? "Bergabung…" : "Gabung ke ruang"}
             </button>
             <button
               type="button"
@@ -2359,7 +2382,7 @@ export function Launcher() {
               }}
               className="rounded-lg px-5 py-3 font-semibold text-indigo-700 underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
             >
-              Back
+              Kembali
             </button>
           </div>
         </form>

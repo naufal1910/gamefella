@@ -2,7 +2,7 @@ import { Launcher } from "./launcher";
 
 export default function HomePage() {
   return (
-    <main className="flex min-h-screen items-center justify-center px-4 py-10 sm:px-6">
+    <main className="flex min-h-[100dvh] w-full items-start justify-center overflow-x-hidden px-3 py-4 sm:items-center sm:px-6 sm:py-10">
       <Launcher />
     </main>
   );
