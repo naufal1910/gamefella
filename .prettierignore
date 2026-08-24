@@ -6,3 +6,4 @@ supabase/.temp/
 .env.*
 !.env.example
 docs/abc-5-dasar-mvp-prd.md
+CLAUDE.md
