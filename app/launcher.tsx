@@ -173,9 +173,11 @@ function AnswerInput({
 export function Launcher({
   fixture,
   initialSessionStatus = initialStatus,
+  browserFlowFixture = false,
 }: {
   readonly fixture?: LauncherFixture;
   readonly initialSessionStatus?: AnonymousSessionResult;
+  readonly browserFlowFixture?: boolean;
 }) {
   const [status, setStatus] =
     useState<AnonymousSessionResult>(initialSessionStatus);
@@ -267,10 +269,20 @@ export function Launcher({
         first?.focus();
       }
     };
+    const handleFocusIn = (event: FocusEvent) => {
+      if (
+        event.target instanceof Node &&
+        revealDialogRef.current?.contains(event.target) !== true
+      ) {
+        revealCancelRef.current?.focus();
+      }
+    };
     document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("focusin", handleFocusIn);
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("focusin", handleFocusIn);
       if (previouslyFocused instanceof HTMLElement) {
         previouslyFocused.focus();
       } else {
@@ -281,6 +293,14 @@ export function Launcher({
 
   const getSessionClient =
     useCallback(async (): Promise<BrowserSupabaseClient | null> => {
+      if (browserFlowFixture) {
+        setStatus({
+          kind: "ready",
+          userId: "browser-flow-user",
+          sessionId: "browser-flow-session",
+        });
+        return {} as BrowserSupabaseClient;
+      }
       setStatus({ kind: "loading" });
       try {
         const nextClient = client ?? createBrowserSupabaseClient();
@@ -295,7 +315,7 @@ export function Launcher({
         setStatus(lost);
         return null;
       }
-    }, [client]);
+    }, [browserFlowFixture, client]);
 
   const startAnonymousSession = async () => {
     await getSessionClient();

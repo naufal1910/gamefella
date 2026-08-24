@@ -16,5 +16,9 @@ export default defineConfig({
         viewport: { width: 360, height: 740 },
       },
     },
+    {
+      name: "chromium-desktop",
+      use: devices["Desktop Chrome"],
+    },
   ],
 });

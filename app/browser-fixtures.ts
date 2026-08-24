@@ -143,6 +143,9 @@ const snapshots = {
   },
 } as unknown as Record<string, SanitizedSnapshot>;
 
+export const browserSnapshot = (name: string): SanitizedSnapshot | undefined =>
+  snapshots[name];
+
 export const browserFixture = (
   name: string | undefined,
 ): LauncherFixture | undefined => {
