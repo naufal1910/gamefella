@@ -13,7 +13,8 @@ answer row per configured category. Draft updates are owner-bound through
 optimistic room version. The server validates plain text values at 80 Unicode
 characters, stores the raw value, and derives normalized text by trimming,
 lowercasing, and collapsing repeated whitespace. Empty values are valid.
-Invalid input is validated before any answer row or version is changed.
+The browser input guard and visible counter use the same Unicode code-point
+limit. Invalid input is validated before any answer row or version is changed.
 
 A final submit locks the owner’s existing submission and is idempotent through
 the actor-scoped command receipt. A later draft or submit command is rejected
