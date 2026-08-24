@@ -5,6 +5,41 @@
 
 begin;
 
+do $upgrade_room_sync_ordering$
+declare
+  existing_definition text;
+  upgraded_definition text;
+begin
+  select pg_get_functiondef('public.room_sync_foundation(uuid)'::regprocedure)
+  into existing_definition;
+
+  upgraded_definition := replace(
+    existing_definition,
+    'order by grouped.normalized_value)',
+    'order by grouped.normalized_value collate "C")'
+  );
+  upgraded_definition := replace(
+    upgraded_definition,
+    'min(a.raw_value) as display_value',
+    'min(a.raw_value collate "C") as display_value'
+  );
+  upgraded_definition := replace(
+    upgraded_definition,
+    'jsonb_agg(s.player_id order by p.joined_order) as player_ids',
+    'jsonb_agg(s.player_id order by p.joined_order, p.id) as player_ids'
+  );
+
+  if upgraded_definition = existing_definition
+     or upgraded_definition not like '%grouped.normalized_value collate "C"%'
+     or upgraded_definition not like '%min(a.raw_value collate "C")%'
+     or upgraded_definition not like '%p.joined_order, p.id%' then
+    raise exception using message = 'room_sync foundation ordering upgrade unavailable';
+  end if;
+
+  execute upgraded_definition;
+end;
+$upgrade_room_sync_ordering$;
+
 alter table public.room_command_receipts
   drop constraint if exists room_command_receipts_command_type_check;
 alter table public.room_command_receipts

@@ -327,13 +327,13 @@ begin
       'playerIds', grouped.player_ids,
       'count', grouped.answer_count,
       'score', case when grouped.answer_count > 1 then 100 else 50 end
-    ) order by grouped.normalized_value collate "C"), '[]'::jsonb)
+    ) order by grouped.normalized_value), '[]'::jsonb)
     into groups_json
     from (
       select
-        min(a.raw_value collate "C") as display_value,
+        min(a.raw_value) as display_value,
         a.normalized_value,
-        jsonb_agg(s.player_id order by p.joined_order, p.id) as player_ids,
+        jsonb_agg(s.player_id order by p.joined_order) as player_ids,
         count(*)::integer as answer_count
       from public.submissions s
       join public.players p on p.id = s.player_id
