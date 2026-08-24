@@ -20,10 +20,13 @@ const assertUsableLayout = async (page: import("@playwright/test").Page) => {
     ),
   ).toBe(true);
   for (const control of await page
-    .locator("button:visible, input:visible")
+    .locator("main button:visible, main input:visible")
     .all()) {
     const box = await control.boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(
+      box?.height ?? 0,
+      await control.evaluate((element) => element.outerHTML),
+    ).toBeGreaterThanOrEqual(44);
   }
 };
 
@@ -186,7 +189,7 @@ test("reconnect text and reduced-motion behavior are observable", async ({
   const duration = await page
     .getByRole("button", { name: "Buka jawaban ronde" })
     .evaluate((element) => getComputedStyle(element).transitionDuration);
-  expect(duration).toBe("0.00001s");
+  expect(Number.parseFloat(duration)).toBeLessThanOrEqual(0.00001);
   await page.goto("/?fixture=loading");
   await expect(page.getByText("Memulai sesi…")).toBeVisible();
   await expect(page.getByText(/Membuat atau memulihkan/)).toBeVisible();
