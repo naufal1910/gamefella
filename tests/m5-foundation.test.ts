@@ -370,6 +370,58 @@ describe("M5 authoritative reveal and results", () => {
       accepted.snapshot.room.version,
     );
 
+    const lateSubmit = await call(
+      `select public.answer_submit(${sqlLiteral(roomId)},
+       ${revealed.snapshot.room.version}, 1,
+       ${sqlLiteral(key("late-submit"))}) as result`,
+    );
+    expect(lateSubmit.error.code).toBe("INVALID_STATE");
+
+    const staleReveal = await call(
+      `select public.round_reveal(${sqlLiteral(roomId)},
+       ${accepted.snapshot.room.version}, 1,
+       ${sqlLiteral(key("stale-reveal"))}) as result`,
+    );
+    expect(staleReveal.error.code).toBe("STALE_STATE");
+
+    const advanceKey = key("replay-advance");
+    const advanced = await call(
+      `select public.reveal_next_category(${sqlLiteral(roomId)},
+       ${revealed.snapshot.room.version}, 1, 0,
+       ${sqlLiteral(advanceKey)}) as result`,
+    );
+    expect(advanced.ok).toBe(true);
+    const replayedAdvance = await call(
+      `select public.reveal_next_category(${sqlLiteral(roomId)},
+       ${revealed.snapshot.room.version}, 1, 0,
+       ${sqlLiteral(advanceKey)}) as result`,
+    );
+    expect(replayedAdvance.replayed).toBe(true);
+    const staleAdvance = await call(
+      `select public.reveal_next_category(${sqlLiteral(roomId)},
+       ${revealed.snapshot.room.version}, 1, 0,
+       ${sqlLiteral(key("stale-advance"))}) as result`,
+    );
+    expect(staleAdvance.error.code).toBe("STALE_STATE");
+
+    await database.exec(setActor(1));
+    await expect(
+      database.exec(`set role authenticated; update public.answers set score = 999`),
+    ).rejects.toThrow();
+    await database.exec("reset role");
+    const frozenScores = await database.query<{ score: number | null }>(`
+      select score from public.answers a
+      join public.submissions s on s.id = a.submission_id
+      where s.room_id = ${sqlLiteral(roomId)}
+    `);
+    expect(frozenScores.rows.every((row) => row.score !== 999)).toBe(true);
+
+    await database.exec(setActor(2));
+    await expect(
+      database.exec(`set role authenticated; select * from public.answers`),
+    ).rejects.toThrow();
+    await database.exec("reset role");
+
     const privileges = await database.query<{
       function_name: string;
       can_execute: boolean;

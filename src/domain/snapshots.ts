@@ -282,17 +282,7 @@ const revealGroups = (
   const joinedOrder = new Map(
     players.map((player) => [String(player.id), player.joinedOrder]),
   );
-  const orderedSubmissions = [...round.submissions].sort(
-    (left, right) =>
-      (joinedOrder.get(String(left.playerId)) ?? Number.MAX_SAFE_INTEGER) -
-        (joinedOrder.get(String(right.playerId)) ?? Number.MAX_SAFE_INTEGER) ||
-      (String(left.playerId) < String(right.playerId)
-        ? -1
-        : String(left.playerId) > String(right.playerId)
-          ? 1
-          : 0),
-  );
-  for (const submission of orderedSubmissions) {
+  for (const submission of round.submissions) {
     if (submission.status !== "submitted") {
       continue;
     }
@@ -307,18 +297,7 @@ const revealGroups = (
         playerIds: [submission.playerId],
       });
     } else {
-      const currentPlayerOrder =
-        joinedOrder.get(String(submission.playerId)) ?? Number.MAX_SAFE_INTEGER;
-      const firstPlayerId = group.playerIds[0];
-      const firstPlayerOrder =
-        firstPlayerId === undefined
-          ? Number.MAX_SAFE_INTEGER
-          : (joinedOrder.get(String(firstPlayerId)) ?? Number.MAX_SAFE_INTEGER);
-      if (
-        currentPlayerOrder < firstPlayerOrder ||
-        (currentPlayerOrder === firstPlayerOrder &&
-          String(submission.playerId) < String(firstPlayerId))
-      ) {
+      if (answer.rawValue < group.displayValue) {
         group.displayValue = answer.rawValue;
       }
       group.playerIds.push(submission.playerId);
@@ -326,19 +305,7 @@ const revealGroups = (
   }
 
   return [...groups.entries()]
-    .sort(([, left], [, right]) => {
-      const leftPlayerId = left.playerIds[0];
-      const rightPlayerId = right.playerIds[0];
-      return (
-        (joinedOrder.get(String(leftPlayerId)) ?? Number.MAX_SAFE_INTEGER) -
-          (joinedOrder.get(String(rightPlayerId)) ?? Number.MAX_SAFE_INTEGER) ||
-        (String(leftPlayerId) < String(rightPlayerId)
-          ? -1
-          : String(leftPlayerId) > String(rightPlayerId)
-            ? 1
-            : 0)
-      );
-    })
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([normalizedValue, group]) => ({
       displayValue: group.displayValue,
       normalizedValue,

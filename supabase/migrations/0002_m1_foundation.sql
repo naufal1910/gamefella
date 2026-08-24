@@ -333,7 +333,7 @@ begin
       select
         min(a.raw_value) as display_value,
         a.normalized_value,
-        jsonb_agg(s.player_id order by p.joined_order) as player_ids,
+        jsonb_agg(s.player_id order by p.joined_order, p.id) as player_ids,
         count(*)::integer as answer_count
       from public.submissions s
       join public.players p on p.id = s.player_id

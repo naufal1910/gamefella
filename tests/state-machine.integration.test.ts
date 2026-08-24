@@ -136,7 +136,7 @@ describe("MVP command state machine", () => {
           roomId,
           answering.snapshot.room.version,
           {
-            [fruit]: "Jeruk",
+            [fruit]: "jeruk",
             [animal]: "Kucing",
             [country]: "",
           },
@@ -152,7 +152,7 @@ describe("MVP command state machine", () => {
           roomId,
           latest.snapshot.room.version,
           {
-            [fruit]: " jeruk ",
+            [fruit]: " Jeruk ",
             [animal]: "Anjing",
             [country]: "",
           },
@@ -244,8 +244,8 @@ describe("MVP command state machine", () => {
     expect(categoryOne.snapshot.currentRevealIndex).toBe(1);
     expect(categoryOne.snapshot.currentCategory.id).toBe(animal);
     expect(categoryOne.snapshot.groups).toEqual([
-      expect.objectContaining({ displayValue: "Kucing", count: 1, score: 50 }),
       expect.objectContaining({ displayValue: "Anjing", count: 1, score: 50 }),
+      expect.objectContaining({ displayValue: "Kucing", count: 1, score: 50 }),
     ]);
     expect(JSON.stringify(categoryOne.snapshot)).not.toContain("Indonesia");
 
