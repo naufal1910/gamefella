@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import { createRoomRealtimeHandle } from "../src/features/room/realtime";
 import type { Database } from "../src/lib/supabase/database.types";
 
-const makeChannel = () => {
+const makeChannel = (
+  presenceState: Record<string, Array<Record<string, unknown>>> = {},
+) => {
   const handlers = new Map<string, (payload: unknown) => void>();
   const channel = {
     on: vi.fn(function on(
@@ -21,6 +23,7 @@ const makeChannel = () => {
     }),
     send: vi.fn(async () => "ok" as const),
     track: vi.fn(async () => "ok" as const),
+    presenceState: vi.fn(() => presenceState),
   };
   return { channel, handlers };
 };
@@ -76,7 +79,38 @@ describe("room realtime boundary", () => {
       status: "reconnecting",
       playerId: "player-1",
     });
+    expect(handle.isSolePlayerContext()).toBe(false);
     handlers.get("presence:leave")?.({});
     expect(onPresenceLeave).toHaveBeenCalledOnce();
+  });
+
+  it("detects another context for the same player from Presence", () => {
+    const { channel } = makeChannel({
+      "room-1": [{ playerId: "player-1" }, { playerId: "player-1" }],
+    });
+    const client = {
+      channel: vi.fn(() => channel),
+    } as unknown as SupabaseClient<Database>;
+    const handle = createRoomRealtimeHandle(client, "room-1", "player-1", {
+      onInvalidate: vi.fn(),
+      onStatusChange: vi.fn(),
+      onPresenceLeave: vi.fn(),
+    });
+    expect(handle.isSolePlayerContext()).toBe(false);
+  });
+
+  it("identifies the final tracked context for offline cleanup", () => {
+    const { channel } = makeChannel({
+      "room-1": [{ playerId: "player-1" }, { playerId: "player-2" }],
+    });
+    const client = {
+      channel: vi.fn(() => channel),
+    } as unknown as SupabaseClient<Database>;
+    const handle = createRoomRealtimeHandle(client, "room-1", "player-1", {
+      onInvalidate: vi.fn(),
+      onStatusChange: vi.fn(),
+      onPresenceLeave: vi.fn(),
+    });
+    expect(handle.isSolePlayerContext()).toBe(true);
   });
 });

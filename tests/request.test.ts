@@ -8,6 +8,12 @@ const response = (value: unknown): Response =>
     headers: { "content-type": "application/json" },
   });
 
+const serviceUnavailable = (value: unknown): Response =>
+  new Response(JSON.stringify(value), {
+    status: 503,
+    headers: { "content-type": "application/json" },
+  });
+
 describe("uncertain room command transport", () => {
   it("checks the authoritative snapshot before retrying the same command key", async () => {
     const order: string[] = [];
@@ -82,5 +88,56 @@ describe("uncertain room command transport", () => {
     });
     expect(result.data).toBe(recovered);
     expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("treats a service response as uncertain before retrying", async () => {
+    const order: string[] = [];
+    const fetchImpl = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        order.push("service");
+        return serviceUnavailable({ ok: false });
+      })
+      .mockImplementationOnce(async () => {
+        order.push("retry");
+        return response({ ok: true });
+      });
+    const result = await requestRoomMutation({
+      url: "/api/room/create",
+      body: { idempotencyKey: "same-key" },
+      recover: async () => {
+        order.push("recover");
+        return null;
+      },
+      fetchImpl,
+    });
+    expect(result.retriedAfterUncertainty).toBe(true);
+    expect(order).toEqual(["service", "recover", "retry"]);
+  });
+
+  it("bounds a stalled authoritative recovery check", async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(response({ ok: true }));
+    const recover = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<null>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+    );
+    const pending = requestRoomMutation({
+      url: "/api/room/join",
+      body: { idempotencyKey: "same-key" },
+      recover,
+      timeoutMs: 10,
+      fetchImpl,
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(pending).resolves.toMatchObject({
+      retriedAfterUncertainty: true,
+    });
+    vi.useRealTimers();
   });
 });

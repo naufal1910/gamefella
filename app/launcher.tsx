@@ -487,6 +487,9 @@ export function Launcher() {
       if (realtimeRef.current === realtime) {
         realtimeRef.current = null;
       }
+      if (realtime.isSolePlayerContext()) {
+        void persistConnectionStatus(roomId, "offline", true);
+      }
       void client.removeChannel(realtime.channel);
     };
   }, [
@@ -580,7 +583,7 @@ export function Launcher() {
       url: string,
       body: unknown,
       roomId?: string,
-      recover?: () => Promise<unknown | null>,
+      recover?: (signal: AbortSignal) => Promise<unknown | null>,
     ) =>
       requestRoomMutation({
         url,
@@ -611,7 +614,7 @@ export function Launcher() {
         randomKey,
       );
       createCommandRef.current = identity;
-      const recover = async () => {
+      const recover = async (signal: AbortSignal) => {
         const response = await fetch("/api/room/recover", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -619,6 +622,7 @@ export function Launcher() {
             commandType: "room.create",
             idempotencyKey: identity.key,
           }),
+          signal,
         });
         const data = (await response.json()) as { result?: unknown };
         return data.result ?? null;
@@ -657,7 +661,7 @@ export function Launcher() {
         randomKey,
       );
       joinCommandRef.current = identity;
-      const recover = async () => {
+      const recover = async (signal: AbortSignal) => {
         const response = await fetch("/api/room/recover", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -665,6 +669,7 @@ export function Launcher() {
             commandType: "room.join",
             idempotencyKey: identity.key,
           }),
+          signal,
         });
         const data = (await response.json()) as { result?: unknown };
         return data.result ?? null;

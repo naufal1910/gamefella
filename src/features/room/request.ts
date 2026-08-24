@@ -11,7 +11,7 @@ export interface RoomMutationRequestOptions {
   /** A room id enables an authoritative check after an uncertain transport. */
   readonly roomId?: string;
   readonly resync?: (roomId: string) => Promise<RoomSyncResponse | null>;
-  readonly recover?: () => Promise<unknown | null>;
+  readonly recover?: (signal: AbortSignal) => Promise<unknown | null>;
   readonly timeoutMs?: number;
   readonly fetchImpl?: RoomMutationFetch;
 }
@@ -37,7 +37,11 @@ const requestOnce = async (
       body: JSON.stringify(options.body),
       signal: controller.signal,
     });
-    return (await response.json()) as unknown;
+    const data = (await response.json()) as unknown;
+    if (response.status >= 500) {
+      throw new Error("uncertain service response");
+    }
+    return data;
   } finally {
     clearTimeout(timeout);
   }
@@ -59,7 +63,15 @@ export const requestRoomMutation = async (
     };
   } catch (firstError) {
     if (options.recover !== undefined) {
-      const recovered = await options.recover().catch(() => null);
+      const controller = new AbortController();
+      const timeout = setTimeout(
+        () => controller.abort(),
+        options.timeoutMs ?? DEFAULT_ROOM_COMMAND_TIMEOUT_MS,
+      );
+      const recovered = await options
+        .recover(controller.signal)
+        .catch(() => null)
+        .finally(() => clearTimeout(timeout));
       if (recovered !== null) {
         return { data: recovered, retriedAfterUncertainty: false };
       }

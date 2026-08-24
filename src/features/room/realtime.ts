@@ -22,6 +22,7 @@ export interface RoomRealtimeHandle {
   readonly trackConnectionStatus: (
     status: RoomConnectionStatus,
   ) => Promise<"ok" | "error">;
+  readonly isSolePlayerContext: () => boolean;
 }
 
 /**
@@ -104,6 +105,23 @@ export const createRoomRealtimeHandle = (
       } catch {
         return "error";
       }
+    },
+    isSolePlayerContext: () => {
+      const state = channel.presenceState();
+      let matches = 0;
+      for (const presences of Object.values(state)) {
+        for (const presence of presences) {
+          if (
+            typeof presence === "object" &&
+            presence !== null &&
+            "playerId" in presence &&
+            presence.playerId === playerId
+          ) {
+            matches += 1;
+          }
+        }
+      }
+      return matches === 1;
     },
   };
 };
