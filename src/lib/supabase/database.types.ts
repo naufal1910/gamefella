@@ -221,7 +221,8 @@ export type Database = {
             | "answer.submit"
             | "round.reveal"
             | "reveal.next_category"
-            | "round.next";
+            | "round.next"
+            | "session.reconnect";
           fingerprint: string;
           room_id: string | null;
           result: Json;
@@ -240,7 +241,8 @@ export type Database = {
             | "answer.submit"
             | "round.reveal"
             | "reveal.next_category"
-            | "round.next";
+            | "round.next"
+            | "session.reconnect";
           fingerprint: string;
           room_id?: string | null;
           result: Json;
@@ -263,7 +265,32 @@ export type Database = {
           target_room_id: string;
           next_status: Database["public"]["Enums"]["connection_status"];
         };
-        Returns: boolean;
+        Returns: Json;
+      };
+      room_set_connection_context: {
+        Args: {
+          target_room_id: string;
+          target_context_id: string;
+          context_active: boolean;
+          next_status: Database["public"]["Enums"]["connection_status"];
+        };
+        Returns: Json;
+      };
+      room_recover_command: {
+        Args: { p_idempotency_key: string; p_command_type: string };
+        Returns: Json;
+      };
+      room_reconnect: {
+        Args: { target_room_id: string; p_idempotency_key: string };
+        Returns: Json;
+      };
+      cleanup_expired_rooms: {
+        Args: { batch_size?: number };
+        Returns: Json;
+      };
+      cleanup_connection_contexts: {
+        Args: { batch_size?: number };
+        Returns: Json;
       };
       room_create: {
         Args: {

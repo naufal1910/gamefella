@@ -47,6 +47,8 @@ export type RoomSyncResponse =
       readonly ok: true;
       readonly kind: "snapshot";
       readonly snapshot: SanitizedSnapshot;
+      /** The authenticated caller's membership id, when the provider returns it. */
+      readonly actorPlayerId?: PlayerId | null;
     }
   | { readonly ok: false; readonly error: ClientSafeDomainError };
 
@@ -621,6 +623,21 @@ const notFound = (): RoomSyncResponse => ({
   snapshot: null,
 });
 
+const actorPlayerIdFrom = (
+  response: RecordValue,
+): PlayerId | null | undefined => {
+  if (response.actorPlayerId === undefined) {
+    return undefined;
+  }
+  if (response.actorPlayerId === null) {
+    return null;
+  }
+  return typeof response.actorPlayerId === "string" &&
+    isUuid(response.actorPlayerId)
+    ? (response.actorPlayerId as PlayerId)
+    : null;
+};
+
 export const parseRoomSyncResponse = (value: unknown): RoomSyncResponse => {
   const response = asRecord(value);
   if (response?.ok === false) {
@@ -642,9 +659,15 @@ export const parseRoomSyncResponse = (value: unknown): RoomSyncResponse => {
     return notFound();
   }
   const snapshot = parseSanitizedSnapshot(response.snapshot);
-  return snapshot === null
+  if (snapshot === null) {
+    return unavailable();
+  }
+  const actorPlayerId = actorPlayerIdFrom(response);
+  return actorPlayerId === null && response.actorPlayerId !== null
     ? unavailable()
-    : { ok: true, kind: "snapshot", snapshot };
+    : actorPlayerId === undefined
+      ? { ok: true, kind: "snapshot", snapshot }
+      : { ok: true, kind: "snapshot", snapshot, actorPlayerId };
 };
 
 const invalidCommand = (): RoomSyncResponse => ({
@@ -692,9 +715,16 @@ export const executeRoomSync = async (
       return notFound();
     }
     const snapshot = parseSanitizedSnapshot(response?.snapshot ?? data);
-    return snapshot === null
+    if (snapshot === null) {
+      return unavailable();
+    }
+    const actorPlayerId =
+      response === null ? undefined : actorPlayerIdFrom(response);
+    return actorPlayerId === null && response?.actorPlayerId !== null
       ? unavailable()
-      : { ok: true, kind: "snapshot", snapshot };
+      : actorPlayerId === undefined
+        ? { ok: true, kind: "snapshot", snapshot }
+        : { ok: true, kind: "snapshot", snapshot, actorPlayerId };
   } catch {
     return unavailable();
   }

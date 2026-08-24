@@ -118,8 +118,8 @@ non-leaking `not_found` result; provider errors become the stable
 `src/features/room/realtime.ts` creates a Supabase channel named
 `room:<room-id>` with two deliberately narrow uses:
 
-- Broadcast event `room.invalidate` has an empty payload and tells the client to
-  call `room.sync`.
+- Broadcast event `room.invalidate` has no state payload (M6 may add only the
+  numeric room version) and tells the client to call `room.sync`.
 - Presence tracks only `online`, `reconnecting`, or `offline` connection
   status.
 

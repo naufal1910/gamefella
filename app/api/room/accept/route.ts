@@ -30,6 +30,8 @@ const statusFor = (response: RoomMutationResponse): number => {
       return 409;
     case "SERVICE_UNAVAILABLE":
       return 503;
+    case "RATE_LIMITED":
+      return 429;
     default:
       return 400;
   }
