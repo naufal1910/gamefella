@@ -30,6 +30,15 @@ anonymous identity reconnects. A player who stays offline simply has no
 submitted row for a later round and receives the server's existing zero-score
 behavior.
 
+Each browser context refreshes a 90-second connection lease every 30 seconds.
+The serialized status RPC prunes expired leases and derives the shared player's
+status across all remaining contexts: any online context keeps the player
+online, otherwise an active context means reconnecting, and only the absence of
+active contexts means offline. Channel recovery keeps that context reconnecting,
+resyncs the authoritative snapshot, replaces a closed channel after bounded
+exponential backoff, and promotes it to online only after Presence tracking
+succeeds.
+
 ## Rate limits and provider setup
 
 M6 applies bounded actor/window limits in `room_rate_limit_buckets` for room

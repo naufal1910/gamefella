@@ -742,6 +742,7 @@ $$;
 
 -- Connection updates are authenticated self-signals. They never remove a
 -- member, change host, increment the room version, or touch game data.
+drop function public.room_set_connection_status(uuid, public.connection_status);
 create or replace function public.room_set_connection_status(
   target_room_id uuid,
   next_status public.connection_status
